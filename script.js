@@ -6,19 +6,9 @@ const SESSION_KEY = 'msw_session';
 const USERS_KEY   = 'msw_users';
 const INSURANCE_KEY = 'msw_custom_insurance';
 const CAUSE_KEY = 'msw_custom_causes';
+const DRAFT_KEY = 'nxt_newPatientDraft';
 
-const SUPABASE_ENABLED = typeof window.SUPABASE_URL === 'string' &&
-  window.SUPABASE_URL.startsWith('https://') &&
-  !window.SUPABASE_URL.includes('YOUR_SUPABASE_PROJECT') &&
-  typeof window.SUPABASE_ANON_KEY === 'string' &&
-  window.SUPABASE_ANON_KEY !== 'YOUR_SUPABASE_ANON_KEY';
 
-let supabase = null;
-let currentProfile = null;
-let patientsCache = [];
-let usersCache = [];
-let insuranceCache = [];
-let causesCache = [];
 
 function hashPassword(value) {
   let hash = 0;
@@ -30,215 +20,9 @@ function hashPassword(value) {
   return `h${Math.abs(hash).toString(16)}`;
 }
 
-function usernameToAuthEmail(username) {
-  const raw = String(username || '').trim().toLowerCase();
-  if (!raw) return '';
-  return raw.includes('@') ? raw : `${raw}@msw.local`;
-}
 
-async function safeSupabaseCall(action) {
-  if (!supabase) return { data: null, error: null };
-  try {
-    return await action();
-  } catch (error) {
-    console.warn('Supabase call failed', error);
-    return { data: null, error };
-  }
-}
 
-async function initSupabaseClient() {
-  if (!SUPABASE_ENABLED || typeof window.supabase === 'undefined') return;
-  try {
-    supabase = window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY);
-  } catch (error) {
-    console.warn('Unable to initialize Supabase client', error);
-    supabase = null;
-  }
-}
 
-function dbPatientToApp(row) {
-  return {
-    id: row.id,
-    patientId: row.patient_id,
-    fullName: row.full_name,
-    dob: row.dob,
-    age: row.age,
-    sex: row.sex,
-    phone: row.phone,
-    insuranceType: row.insurance_type,
-    insuranceNo: row.insurance_no,
-    woundCause: row.wound_cause,
-    woundStatus: row.wound_status,
-    daysSinceInjury: row.days_since_injury,
-    gpConsultation: row.gp_consultation,
-    notes: row.notes,
-    date: row.date,
-    dateISO: row.date_iso,
-    timeSeen: row.time_seen,
-    shift: row.shift,
-    owner: row.owner,
-  };
-}
-
-function appPatientToDb(record) {
-  return {
-    id: record.id,
-    patient_id: record.patientId,
-    full_name: record.fullName,
-    dob: record.dob,
-    age: record.age,
-    sex: record.sex,
-    phone: record.phone,
-    insurance_type: record.insuranceType,
-    insurance_no: record.insuranceNo,
-    wound_cause: record.woundCause,
-    wound_status: record.woundStatus,
-    days_since_injury: record.daysSinceInjury,
-    gp_consultation: record.gpConsultation,
-    notes: record.notes,
-    date: record.date,
-    date_iso: record.dateISO,
-    time_seen: record.timeSeen,
-    shift: record.shift,
-    owner: record.owner,
-  };
-}
-
-function dbUserToApp(row) {
-  return {
-    id: row.id,
-    username: row.username,
-    passwordHash: row.password_hash || '',
-    role: row.role,
-    name: row.name,
-    active: row.active !== false,
-  };
-}
-
-function dbInsuranceToApp(row) {
-  return row.name || '';
-}
-
-function dbCauseToApp(row) {
-  return typeof row.name === 'string' ? row.name : '';
-}
-
-async function loadSupabasePatients() {
-  if (!supabase) return;
-  const { data, error } = await safeSupabaseCall(() => supabase.from('patients').select('*'));
-  if (!error && Array.isArray(data)) {
-    patientsCache = data.map(dbPatientToApp);
-  }
-}
-
-async function loadSupabaseUsers() {
-  if (!supabase) return;
-  const { data, error } = await safeSupabaseCall(() => supabase.from('profiles').select('*'));
-  if (!error && Array.isArray(data)) {
-    usersCache = data.map(dbUserToApp);
-  }
-}
-
-async function loadSupabaseInsurance() {
-  if (!supabase) return;
-  const { data, error } = await safeSupabaseCall(() => supabase.from('custom_insurance').select('*'));
-  if (!error && Array.isArray(data)) {
-    insuranceCache = data.map(dbInsuranceToApp).filter(Boolean);
-  }
-}
-
-async function loadSupabaseCauses() {
-  if (!supabase) return;
-  const { data, error } = await safeSupabaseCall(() => supabase.from('custom_causes').select('*'));
-  if (!error && Array.isArray(data)) {
-    causesCache = data.map(dbCauseToApp).filter(Boolean);
-  }
-}
-
-async function loadSupabaseCaches() {
-  if (!supabase) return;
-  await Promise.all([
-    loadSupabasePatients(),
-    loadSupabaseUsers(),
-    loadSupabaseInsurance(),
-    loadSupabaseCauses(),
-  ]);
-}
-
-async function savePatientRemote(patient) {
-  if (!supabase) return null;
-  const dbRow = appPatientToDb(patient);
-  const { data, error } = await safeSupabaseCall(() => supabase.from('patients').upsert(dbRow, { onConflict: 'id' }).select());
-  if (error || !Array.isArray(data) || !data[0]) return null;
-  return dbPatientToApp(data[0]);
-}
-
-async function deletePatientRemote(id) {
-  if (!supabase) return false;
-  const { error } = await safeSupabaseCall(() => supabase.from('patients').delete().eq('id', id));
-  return !error;
-}
-
-async function loadSupabaseSession() {
-  if (!supabase) return;
-  const { data, error } = await safeSupabaseCall(() => supabase.auth.getSession());
-  if (error || !data?.session?.user) {
-    currentProfile = null;
-    return;
-  }
-  const userId = data.session.user.id;
-  const { data: profiles, error: pError } = await safeSupabaseCall(() => supabase.from('profiles').select('*').eq('id', userId).limit(1));
-  if (pError || !Array.isArray(profiles) || !profiles[0]) {
-    currentProfile = null;
-    return;
-  }
-  currentProfile = dbUserToApp(profiles[0]);
-}
-
-async function saveUserRemote(user) {
-  if (!supabase) return null;
-  const record = {
-    id: user.id,
-    username: user.username,
-    password_hash: user.passwordHash,
-    role: user.role,
-    name: user.name,
-    active: user.active !== false,
-  };
-  const { data, error } = await safeSupabaseCall(() => supabase.from('profiles').upsert(record, { onConflict: 'username' }).select());
-  if (error || !Array.isArray(data) || !data[0]) return null;
-  return dbUserToApp(data[0]);
-}
-
-async function deleteUserRemote(username) {
-  if (!supabase) return false;
-  const { error } = await safeSupabaseCall(() => supabase.from('profiles').delete().eq('username', username));
-  return !error;
-}
-
-async function saveInsuranceRemote(name) {
-  if (!supabase) return false;
-  const { data, error } = await safeSupabaseCall(() => supabase.from('custom_insurance').insert([{ name }]).select());
-  return !error && Array.isArray(data);
-}
-
-async function deleteInsuranceRemote(name) {
-  if (!supabase) return false;
-  const { error } = await safeSupabaseCall(() => supabase.from('custom_insurance').delete().eq('name', name));
-  return !error;
-}
-
-async function saveCauseRemote(name) {
-  if (!supabase) return false;
-  const { data, error } = await safeSupabaseCall(() => supabase.from('custom_causes').insert([{ name }]).select());
-  return !error && Array.isArray(data);
-}
-
-async function deleteCauseRemote(name) {
-  if (!supabase) return false;
-  const { error } = await safeSupabaseCall(() => supabase.from('custom_causes').delete().eq('name', name));
-  return !error;
-}
 
 function normalizeUserRecord(user) {
   if (!user || typeof user !== 'object') return null;
@@ -279,9 +63,29 @@ function getShift() {
   const h = new Date().getHours();
   return (h >= 7 && h < 19) ? 'Day' : 'Night';
 }
+function parseDob(dobStr) {
+  if (!dobStr) return null;
+  // If in YYYY-MM-DD format
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dobStr)) {
+    return new Date(dobStr + 'T00:00:00');
+  }
+  // If in DD/MM/YYYY format
+  const parts = dobStr.split('/');
+  if (parts.length === 3) {
+    const day = parseInt(parts[0], 10);
+    const month = parseInt(parts[1], 10) - 1;
+    const year = parseInt(parts[2], 10);
+    if (!isNaN(day) && !isNaN(month) && !isNaN(year)) {
+      return new Date(year, month, day);
+    }
+  }
+  return null;
+}
+
 function formatDob(dobStr) {
   if (!dobStr) return '—';
-  const d = new Date(dobStr + 'T00:00:00');
+  const d = parseDob(dobStr);
+  if (!d || isNaN(d.getTime())) return dobStr;
   return d.toLocaleDateString('en-GB', { day:'2-digit', month:'short', year:'numeric' });
 }
 
@@ -314,42 +118,21 @@ const DEFAULT_ADMIN_USERNAME = 'admin';
 const DEFAULT_ADMIN_PASSWORD_HASH = hashPassword('Dmc@123');
 
 function ensureSeedAdminUser() {
-  if (SUPABASE_ENABLED) return;
   const existing = getStoredUsers();
   if (existing.some(u => u.username.toLowerCase() === DEFAULT_ADMIN_USERNAME)) return;
   saveStoredUsers([{ username: DEFAULT_ADMIN_USERNAME, passwordHash: DEFAULT_ADMIN_PASSWORD_HASH, role: 'admin', name: 'Admin User', active: true }, ...existing]);
 }
 
-function clearLegacyLocalStorage() {
-  if (!SUPABASE_ENABLED || typeof window.localStorage === 'undefined') return;
-  try {
-    localStorage.removeItem(STORAGE_KEY);
-    localStorage.removeItem(USERS_KEY);
-    localStorage.removeItem(SESSION_KEY);
-    localStorage.removeItem(INSURANCE_KEY);
-    localStorage.removeItem(CAUSE_KEY);
-    localStorage.removeItem(DRAFT_KEY);
-  } catch (e) {
-    console.warn('Unable to clear legacy localStorage', e);
-  }
-}
-
 //  Storage 
 function getPatients() {
-  if (SUPABASE_ENABLED) return patientsCache;
   try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; }
   catch { return []; }
 }
 function savePatients(arr) {
-  if (SUPABASE_ENABLED) {
-    patientsCache = Array.isArray(arr) ? arr : patientsCache;
-    return;
-  }
   localStorage.setItem(STORAGE_KEY, JSON.stringify(arr));
 }
 
 function getStoredUsers() {
-  if (SUPABASE_ENABLED) return usersCache;
   try {
     const parsed = JSON.parse(localStorage.getItem(USERS_KEY)) || [];
     return Array.isArray(parsed) ? parsed.map(normalizeUserRecord).filter(Boolean) : [];
@@ -359,19 +142,7 @@ function getStoredUsers() {
 }
 function saveStoredUsers(arr) {
   const normalized = Array.isArray(arr) ? arr.map(normalizeUserRecord).filter(Boolean) : [];
-  usersCache = normalized;
-  if (!SUPABASE_ENABLED) {
-    localStorage.setItem(USERS_KEY, JSON.stringify(normalized));
-  }
-  if (SUPABASE_ENABLED) {
-    normalized.forEach(user => {
-      void saveUserRemote(user).then(remote => {
-        if (remote) {
-          usersCache = usersCache.map(u => u.username === remote.username ? remote : u);
-        }
-      });
-    });
-  }
+  localStorage.setItem(USERS_KEY, JSON.stringify(normalized));
 }
 function isUsernameTaken(username) {
   return getAllUsers().some(u => u.username.toLowerCase() === (username || '').toLowerCase());
@@ -408,7 +179,7 @@ function clearSignupFields() {
     if (el) el.value = '';
   });
 }
-async function doSignup() {
+function doSignup() {
   const name = document.getElementById('signupFullName').value.trim();
   const username = document.getElementById('signupUsername').value.trim();
   const password = document.getElementById('signupPassword').value;
@@ -428,40 +199,14 @@ async function doSignup() {
     err.classList.remove('hidden');
     return;
   }
-  if (!SUPABASE_ENABLED) {
-    if (username.toLowerCase() === 'admin' && getStoredUsers().length > 0) {
-      err.textContent = 'This username is already reserved for an existing admin account.';
-      err.classList.remove('hidden');
-      return;
-    }
-    if (isUsernameTaken(username)) {
-      err.textContent = 'Username is already in use.';
-      err.classList.remove('hidden');
-      return;
-    }
+  if (username.toLowerCase() === 'admin' && getStoredUsers().length > 0) {
+    err.textContent = 'This username is already reserved for an existing admin account.';
+    err.classList.remove('hidden');
+    return;
   }
-
-  if (SUPABASE_ENABLED) {
-    const email = usernameToAuthEmail(username);
-    const { data, error } = await safeSupabaseCall(() => supabase.auth.signUp({ email, password }));
-    if (error) {
-      err.textContent = error.message || 'Unable to sign up. Please try again.';
-      err.classList.remove('hidden');
-      return;
-    }
-    const userId = data?.user?.id;
-    if (userId) {
-      const role = 'normal';
-      await safeSupabaseCall(() => supabase.from('profiles').insert([{ id: userId, username, role, name, active: true }]));
-    }
-    success.textContent = 'Account created successfully. Please sign in.';
-    success.classList.remove('hidden');
-    clearSignupFields();
-    setTimeout(() => {
-      showLogin();
-      document.getElementById('loginUser').value = username;
-      document.getElementById('loginPass').focus();
-    }, 1000);
+  if (isUsernameTaken(username)) {
+    err.textContent = 'Username is already in use.';
+    err.classList.remove('hidden');
     return;
   }
 
@@ -492,38 +237,20 @@ function showApp() {
 
 //  Session 
 function isLoggedIn() {
-  if (SUPABASE_ENABLED) return !!currentUser();
   try { return !!JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); }
   catch { return false; }
 }
 function currentUser() {
-  if (SUPABASE_ENABLED) return currentProfile;
   try { return JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); }
   catch { return null; }
 }
 function isAdmin() { return currentUser()?.role === 'admin'; }
 
-async function doLogin() {
+function doLogin() {
   const user = document.getElementById('loginUser').value.trim();
   const pass = document.getElementById('loginPass').value;
   const err  = document.getElementById('loginError');
   err.classList.add('hidden');
-
-  if (SUPABASE_ENABLED) {
-    const email = usernameToAuthEmail(user);
-    const { data, error } = await safeSupabaseCall(() => supabase.auth.signInWithPassword({ email, password: pass }));
-    if (error || !data?.session?.user) {
-      err.textContent = 'Invalid username or password.';
-      err.classList.remove('hidden');
-      document.getElementById('loginPass').value = '';
-      return;
-    }
-    await loadSupabaseSession();
-    await loadSupabaseCaches();
-    err.classList.add('hidden');
-    showApp();
-    return;
-  }
 
   const match = getAllUsers().find(u => u.username.toLowerCase() === user.toLowerCase());
   if (match) {
@@ -547,11 +274,7 @@ async function doLogin() {
     document.getElementById('loginPass').value = '';
   }
 }
-async function doLogout() {
-  if (SUPABASE_ENABLED && supabase) {
-    await safeSupabaseCall(() => supabase.auth.signOut());
-    currentProfile = null;
-  }
+function doLogout() {
   localStorage.removeItem(SESSION_KEY);
   document.getElementById('appShell').classList.add('hidden');
   document.getElementById('loginScreen').classList.remove('hidden');
@@ -561,7 +284,6 @@ async function doLogout() {
 }
 
 function sanitizeUsers() {
-  if (SUPABASE_ENABLED) return;
   const stored = getStoredUsers();
   const filtered = stored.filter(u => u.username && u.username.toLowerCase() !== 'nurse');
   const changed = filtered.length !== stored.length || filtered.some((u, i) => {
@@ -903,7 +625,7 @@ function printCalResults() {
         <td class="tc">${escHtmlPrint(p.sex)}</td>
         <td>${escHtmlPrint(p.insuranceType||'—')}</td>
         <td>${escHtmlPrint(p.woundCause||'—')}</td>
-        <td class="tc"><span class="badge badge-${(p.woundStatus||'').toLowerCase().replace(/\s+/g,'-')}">${escHtmlPrint(p.woundStatus||'—')}</span></td>
+        <td class="tc">${escHtmlPrint(p.insuranceNo||'—')}</td>
         <td class="tc">${escHtmlPrint(p.dateISO||p.date||'—')}</td>
         <td class="tc">${escHtmlPrint(p.timeSeen||'—')}</td>
         <td class="tc"><span class="badge badge-${(p.shift||'').toLowerCase()}">${escHtmlPrint(p.shift||'—')}</span></td>
@@ -955,7 +677,7 @@ function downloadCalResults() {
         <td class="tc">${escHtmlPrint(p.age||'—')}</td>
         <td>${escHtmlPrint(p.insuranceType||'—')}</td>
         <td>${escHtmlPrint(p.woundCause||'—')}</td>
-        <td class="tc"><span class="badge badge-${(p.woundStatus||'').toLowerCase().replace(/\s+/g,'-')}">${escHtmlPrint(p.woundStatus||'—')}</span></td>
+        <td class="tc">${escHtmlPrint(p.insuranceNo||'—')}</td>
         <td class="tc">${escHtmlPrint(p.dateISO||p.date||'—')}</td>
         <td class="tc"><span class="badge badge-${(p.shift||'').toLowerCase()}">${escHtmlPrint(p.shift||'—')}</span></td>
       </tr>`).join('');
@@ -1121,7 +843,7 @@ function downloadCalResults() {
             <th class="tc">Age</th>
             <th>Insurance</th>
             <th>Cause</th>
-            <th class="tc">Wound</th>
+            <th class="tc">Affiliate No.</th>
             <th class="tc">Date</th>
             <th class="tc">Shift</th>
           </tr>
@@ -1237,7 +959,7 @@ function buildReportHtml({ title, filterHtml, rowsHtml, count, now, time }) {
         <thead>
           <tr>
             <th class="tc">#</th><th>Patient ID</th><th>Full Name</th><th class="tc">Sex</th>
-            <th>Insurance</th><th>Cause</th><th class="tc">Wound</th><th class="tc">Date</th><th class="tc">Time</th><th class="tc">Shift</th>
+            <th>Insurance</th><th>Cause</th><th class="tc">Affiliate No.</th><th class="tc">Date</th><th class="tc">Time</th><th class="tc">Shift</th>
           </tr>
         </thead>
         <tbody>${rowsHtml}</tbody>
@@ -1394,7 +1116,7 @@ async function savePatient(event) {
     { id: 'sex',             label: 'Sex',                hint: 'Select Male or Female' },
     { id: 'woundCause',      label: 'Cause of Wound',     hint: 'Search and select a cause' },
     { id: 'woundStatus',     label: 'Wound Status',       hint: 'Select Clean, Infected, etc.' },
-    { id: 'daysSinceInjury', label: 'Days Since Injury',  hint: 'Number of days' },
+    { id: 'daysSinceInjury', label: 'Follow-up Date',     hint: 'Pick follow-up date' },
     { id: 'gpConsultation',  label: 'GP Consultation',    hint: 'Select Yes or No' },
   ];
   const missing = required.filter(f => !document.getElementById(f.id)?.value?.trim());
@@ -1407,6 +1129,17 @@ async function savePatient(event) {
       if (wrap) wrap.classList.toggle('nxt-field-error', !el.value.trim());
     });
     showFormError(missing);
+    return;
+  }
+
+  // Validate DOB format is valid
+  const dobVal = document.getElementById('dob').value.trim();
+  const dobParsed = parseDob(dobVal);
+  if (!dobParsed || isNaN(dobParsed.getTime()) || dobParsed > new Date()) {
+    const dobEl = document.getElementById('dob');
+    const wrap = dobEl.closest('.nxt-field');
+    if (wrap) wrap.classList.add('nxt-field-error');
+    showFormError([{ id: 'dob', label: 'Date of Birth', hint: 'Must be in valid DD/MM/YYYY format and not in the future' }]);
     return;
   }
   // Clear any previous errors
@@ -1458,17 +1191,7 @@ async function savePatient(event) {
     patients.push(record);
   }
 
-  if (SUPABASE_ENABLED) {
-    const remote = await savePatientRemote(record);
-    if (remote) {
-      const idx = patients.findIndex(p => p.id === remote.id);
-      if (idx !== -1) {
-        patients[idx] = remote;
-      } else {
-        patients.push(remote);
-      }
-    }
-  }
+
 
   savePatients(patients);
   clearDraftSilently();
@@ -1560,7 +1283,7 @@ function attachLiveValidation() {
 }
 
 //  Draft Autosave (New Patient form only — never used while editing) 
-const DRAFT_KEY = 'nxt_newPatientDraft';
+// DRAFT_KEY moved to top of file with other storage keys
 const DRAFT_FIELD_IDS = [
   'patientId','fullName','dob','age','phone',
   'sex','insuranceType','insuranceTypeText','insuranceNo',
@@ -1909,7 +1632,7 @@ function viewPatient(id) {
       <div class="detail-item"><span class="detail-label">Insurance / Member No.</span><span class="detail-value">${escHtml(p.insuranceNo||'—')}</span></div>
       <div class="detail-item"><span class="detail-label">Cause of Wound</span><span class="detail-value">${escHtml(p.woundCause||'—')}</span></div>
       <div class="detail-item"><span class="detail-label">Wound Status</span><span class="detail-value">${woundBadge(p.woundStatus)}</span></div>
-      <div class="detail-item"><span class="detail-label">Days Since Injury</span><span class="detail-value">${escHtml(p.daysSinceInjury)} day(s)</span></div>
+      <div class="detail-item"><span class="detail-label">Follow-up Date</span><span class="detail-value">${escHtml(p.daysSinceInjury||'—')}</span></div>
       <div class="detail-item"><span class="detail-label">GP Consultation</span><span class="detail-value">${escHtml(p.gpConsultation)}</span></div>
       <div class="detail-item"><span class="detail-label">Shift</span><span class="detail-value">${shiftBadge(p.shift)}</span></div>
       <div class="detail-item"><span class="detail-label">Date Attended</span><span class="detail-value">${escHtml(p.date)}</span></div>
@@ -1960,19 +1683,11 @@ function editPatient(id) {
     Update Patient`;
 }
 
-async function deletePatient(id) {
+function deletePatient(id) {
   if (!isAdmin()) return;
   const p = getPatients().find(pt => pt.id === id);
   if (!p) return;
   if (!confirm(`Delete patient "${p.fullName}" (${p.patientId})?\n\nThis action cannot be undone.`)) return;
-
-  if (SUPABASE_ENABLED) {
-    const success = await deletePatientRemote(id);
-    if (!success) {
-      alert('Unable to delete patient from Supabase. Please try again.');
-      return;
-    }
-  }
 
   savePatients(getPatients().filter(pt => pt.id !== id));
   renderRecords();
@@ -2014,7 +1729,7 @@ function renderReport() {
       <td>${escHtml(p.age)}</td>
       <td>${escHtml(p.sex)}</td>
       <td>${escHtml(p.insuranceType||'—')}</td>
-      <td>${woundBadge(p.woundStatus)}</td>
+      <td>${escHtml(p.insuranceNo||'—')}</td>
       <td>${escHtml(p.daysSinceInjury)}</td>
       <td>${escHtml(p.gpConsultation)}</td>
       <td>${escHtml(p.timeSeen)}</td>
@@ -2121,14 +1836,19 @@ function pickDropdown(searchId, hiddenId, value, label) {
 
 //  Auto-calc Age from DOB 
 function calcAgeFromDob() {
-  const dob = document.getElementById('dob').value;
+  const dob = document.getElementById('dob').value.trim();
   const ageEl = document.getElementById('age');
   const ageLabelEl = document.getElementById('ageDetail');
   if (!dob) { if (ageLabelEl) ageLabelEl.textContent = ''; return; }
 
-  const birth = new Date(dob + 'T00:00:00');
+  const birth = parseDob(dob);
+  if (!birth || isNaN(birth.getTime())) {
+    if (ageLabelEl) ageLabelEl.textContent = 'Use DD/MM/YYYY format';
+    ageEl.value = '';
+    return;
+  }
   const today = new Date();
-  if (birth > today) { if (ageLabelEl) ageLabelEl.textContent = 'Invalid date'; return; }
+  if (birth > today) { if (ageLabelEl) ageLabelEl.textContent = 'Invalid date'; ageEl.value = ''; return; }
 
   let years  = today.getFullYear() - birth.getFullYear();
   let months = today.getMonth()    - birth.getMonth();
@@ -2152,16 +1872,9 @@ function calcAgeFromDob() {
 }
 
 //  Boot 
-(async function init() {
-  if (SUPABASE_ENABLED) {
-    clearLegacyLocalStorage();
-    await initSupabaseClient();
-    await loadSupabaseSession();
-    await loadSupabaseCaches();
-  } else {
-    ensureSeedAdminUser();
-    sanitizeUsers();
-  }
+(function init() {
+  ensureSeedAdminUser();
+  sanitizeUsers();
 
   // Hide initial loader
   const loader = document.getElementById('initialLoader');
@@ -2217,22 +1930,16 @@ function toggleUserStatus(username) {
   if (u) {
     u.active = u.active === false ? true : false;
     saveStoredUsers(users);
-    if (SUPABASE_ENABLED) {
-      void saveUserRemote(u);
-    }
     renderUserManagement();
   }
 }
 
-async function deleteUser(username) {
+function deleteUser(username) {
   if (username.toLowerCase() === 'admin') return;
   if (!confirm(`Are you sure you want to permanently delete user '${username}'?`)) return;
   let users = getStoredUsers();
   users = users.filter(x => x.username !== username);
   saveStoredUsers(users);
-  if (SUPABASE_ENABLED) {
-    await deleteUserRemote(username);
-  }
   renderUserManagement();
 }
 
@@ -2260,7 +1967,7 @@ function closeEditUserModal() {
   document.getElementById('editUserOverlay').classList.add('hidden');
 }
 
-async function saveUserEdit() {
+function saveUserEdit() {
   const username = document.getElementById('editUserUsernameOrig').value;
   const name = document.getElementById('editUserName').value.trim();
   const pass = document.getElementById('editUserPass').value;
@@ -2287,9 +1994,6 @@ async function saveUserEdit() {
       u.role = role;
       if (pass) u.passwordHash = hashPassword(pass);
       saveStoredUsers(users);
-      if (SUPABASE_ENABLED) {
-        await saveUserRemote(u);
-      }
     }
   }
   
@@ -2299,15 +2003,11 @@ async function saveUserEdit() {
 
 //  Insurance Management (Admin only) 
 function getCustomInsurance() {
-  if (SUPABASE_ENABLED) return insuranceCache;
   try { return JSON.parse(localStorage.getItem(INSURANCE_KEY)) || []; }
   catch { return []; }
 }
 function saveCustomInsurance(arr) {
-  insuranceCache = Array.isArray(arr) ? arr : insuranceCache;
-  if (!SUPABASE_ENABLED) {
-    localStorage.setItem(INSURANCE_KEY, JSON.stringify(arr));
-  }
+  localStorage.setItem(INSURANCE_KEY, JSON.stringify(arr));
 }
 
 // Inject any admin-added insurance types into every dropdown/select that lists them
@@ -2359,7 +2059,7 @@ function renderInsuranceManagement() {
     : '<p class="page-desc">No custom insurance types added yet.</p>';
 }
 
-async function addInsuranceType() {
+function addInsuranceType() {
   if (!isAdmin()) return;
   const input = document.getElementById('newInsuranceName');
   const name = (input?.value || '').trim();
@@ -2371,20 +2071,17 @@ async function addInsuranceType() {
   }
   list.push(name);
   saveCustomInsurance(list);
-  if (SUPABASE_ENABLED) await saveInsuranceRemote(name);
   input.value = '';
   renderInsuranceManagement();
   injectCustomInsuranceOptions();
 }
 
-async function removeInsuranceType(index) {
+function removeInsuranceType(index) {
   if (!isAdmin()) return;
   const list = getCustomInsurance();
   const [name] = list.splice(index, 1);
   saveCustomInsurance(list);
-  if (SUPABASE_ENABLED && name) await deleteInsuranceRemote(name);
   renderInsuranceManagement();
-  // Note: options already injected into open dropdowns remain until next reload/page nav — acceptable for a rarely-changed settings list
 }
 
 //  Wound Cause Management (Admin only) 
@@ -2396,15 +2093,11 @@ const CAUSE_ICON_CHOICES = [
 let selectedCauseEmoji = CAUSE_ICON_CHOICES[0];
 
 function getCustomCauses() {
-  if (SUPABASE_ENABLED) return causesCache;
   try { return JSON.parse(localStorage.getItem(CAUSE_KEY)) || []; }
   catch { return []; }
 }
 function saveCustomCauses(arr) {
-  causesCache = Array.isArray(arr) ? arr : causesCache;
-  if (!SUPABASE_ENABLED) {
-    localStorage.setItem(CAUSE_KEY, JSON.stringify(arr));
-  }
+  localStorage.setItem(CAUSE_KEY, JSON.stringify(arr));
 }
 
 function buildEmojiPickerGrid() {
@@ -2446,7 +2139,7 @@ function renderCauseManagement() {
     : '<p class="page-desc">No custom wound causes added yet.</p>';
 }
 
-async function addWoundCause() {
+function addWoundCause() {
   if (!isAdmin()) return;
   const input = document.getElementById('newCauseName');
   const name = (input?.value || '').trim();
@@ -2458,18 +2151,16 @@ async function addWoundCause() {
   }
   list.push({ emoji: selectedCauseEmoji || '', name });
   saveCustomCauses(list);
-  if (SUPABASE_ENABLED) await saveCauseRemote(name);
   input.value = '';
   renderCauseManagement();
   injectCustomCauseOptions();
 }
 
-async function removeWoundCause(index) {
+function removeWoundCause(index) {
   if (!isAdmin()) return;
   const list = getCustomCauses();
   const [removed] = list.splice(index, 1);
   saveCustomCauses(list);
-  if (SUPABASE_ENABLED && removed) await deleteCauseRemote(removed.name || removed);
   renderCauseManagement();
 }
 
