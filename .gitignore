@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+
+# Firebase local data & logs
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+
+# System files & OS metadata
+.DS_Store
+Thumbs.db
+
+# IDE & Editor settings
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.swp
+
+# Environment variables & secrets
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local

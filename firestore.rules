@@ -1,0 +1,36 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isAdmin() {
+      return isAuthenticated() && 
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // Patient Records Isolation Rules
+    match /patients/{patientId} {
+      allow read, write: if isAuthenticated() && (
+        isAdmin() || resource == null || resource.data.owner == request.auth.uid || resource.data.owner == request.auth.token.email
+      );
+    }
+
+    // User Accounts Management Rules
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
+    }
+
+    // Audit Logging Collection Rules (Append-only by authenticated users)
+    match /audit_logs/{logId} {
+      allow create: if isAuthenticated();
+      allow read: if isAdmin();
+      allow update, delete: if false; // Audit logs are immutable
+    }
+
+  }
+}

@@ -2441,3 +2441,227 @@ textarea { resize: vertical; }
   
   .form-section { padding: 20px; }
 }
+
+/* ── Returning Patient Lookup Box ── */
+.nxt-returning-lookup-box {
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.05), rgba(79, 70, 229, 0.05));
+  border: 1.5px dashed rgba(37, 99, 235, 0.3);
+  border-radius: 16px;
+  padding: 18px 20px;
+  margin-bottom: 24px;
+  transition: all 0.2s ease;
+}
+.nxt-returning-lookup-box:focus-within {
+  border-color: #2563eb;
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.08), rgba(79, 70, 229, 0.08));
+  box-shadow: 0 4px 16px rgba(37, 99, 235, 0.1);
+}
+.nxt-returning-lookup-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.nxt-returning-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #2563eb, #4f46e5);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.3);
+}
+.nxt-returning-icon svg { width: 20px; height: 20px; }
+.nxt-returning-title {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: #1e293b;
+}
+.nxt-returning-sub {
+  font-size: 0.8rem;
+  color: #64748b;
+}
+.nxt-returning-badge {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 10px 14px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 10px;
+  color: #166534;
+  font-size: 0.85rem;
+  animation: fadeIn 0.25s ease;
+}
+.nxt-returning-badge strong { font-weight: 700; }
+.nxt-badge-clear {
+  background: #ffffff;
+  border: 1px solid #86efac;
+  color: #15803d;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.nxt-badge-clear:hover {
+  background: #dcfce7;
+  border-color: #4ade80;
+}
+.nxt-clear-returning-btn {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  color: #475569;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  z-index: 5;
+  transition: all 0.15s;
+}
+.nxt-clear-returning-btn:hover {
+  background: #fee2e2;
+  border-color: #fca5a5;
+  color: #dc2626;
+}
+
+/* Dropdown list items for returning patients */
+.nxt-drop-patient-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 14px;
+  border-bottom: 1px solid #f1f5f9;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+.nxt-drop-patient-item:last-child { border-bottom: none; }
+.nxt-drop-patient-item:hover { background: #eff6ff; }
+.nxt-drop-patient-name {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: #1e293b;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.nxt-drop-patient-meta {
+  font-size: 0.78rem;
+  color: #64748b;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.nxt-drop-patient-id-tag {
+  background: #e0e7ff;
+  color: #3730a3;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-family: monospace;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+/* Auto-fill field pulse effect */
+@keyframes autoFillPulse {
+  0% { background-color: rgba(34, 197, 94, 0.2); transform: scale(1.01); }
+  50% { background-color: rgba(34, 197, 94, 0.1); }
+  100% { background-color: transparent; transform: scale(1); }
+}
+.nxt-recurring-tag {
+  background: #e0e7ff;
+  color: #4338ca;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+  margin-left: 6px;
+  display: inline-block;
+}
+
+.nxt-visit-history-box {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid #e2e8f0;
+}
+.nxt-visit-history-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #1e293b;
+  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.nxt-visit-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+.nxt-visit-table th, .nxt-visit-table td {
+  padding: 8px 10px;
+  border: 1px solid #f1f5f9;
+  text-align: left;
+}
+.nxt-visit-table th {
+  background: #f8fafc;
+  font-weight: 600;
+  color: #475569;
+}
+
+/* ── Sync Status Pill & Refresh Animation ── */
+.sync-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 20px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: rgba(37, 99, 235, 0.1);
+  color: #2563eb;
+  border: 1px solid rgba(37, 99, 235, 0.2);
+  transition: all 0.3s ease;
+  margin-right: 8px;
+}
+.sync-status-pill.syncing {
+  background: rgba(37, 99, 235, 0.1);
+  color: #2563eb;
+  border-color: rgba(37, 99, 235, 0.3);
+}
+.sync-status-pill.synced {
+  background: #f0fdf4;
+  color: #166534;
+  border-color: #bbf7d0;
+}
+.sync-spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.75s linear infinite;
+  display: inline-block;
+}
+.sync-status-pill.synced .sync-spinner {
+  display: none;
+}
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+
+

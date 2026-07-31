@@ -1,6 +1,6 @@
 'use strict';
 
-//  Constants 
+// ── Application Storage Keys & Global Constants ──
 const STORAGE_KEY = 'msw_patients';
 const SESSION_KEY = 'msw_session';
 const USERS_KEY   = 'msw_users';
@@ -8,8 +8,7 @@ const INSURANCE_KEY = 'msw_custom_insurance';
 const CAUSE_KEY = 'msw_custom_causes';
 const DRAFT_KEY = 'nxt_newPatientDraft';
 
-
-
+// ── Security & Encoding Utilities ──
 function hashPassword(value) {
   let hash = 0;
   const str = String(value || '');
@@ -19,10 +18,6 @@ function hashPassword(value) {
   }
   return `h${Math.abs(hash).toString(16)}`;
 }
-
-
-
-
 
 function normalizeUserRecord(user) {
   if (!user || typeof user !== 'object') return null;
@@ -34,6 +29,7 @@ function normalizeUserRecord(user) {
   if (typeof normalized.active === 'undefined') normalized.active = true;
   return normalized;
 }
+
 function isUserActive(user) {
   return !!user && user.active !== false && user.isActive !== false;
 }
@@ -117,36 +113,103 @@ const MONTHS = ['','January','February','March','April','May','June',
 const DEFAULT_ADMIN_USERNAME = 'admin';
 const DEFAULT_ADMIN_PASSWORD_HASH = hashPassword('Dmc@123');
 
-function ensureSeedAdminUser() {
-  const existing = getStoredUsers();
-  if (existing.some(u => u.username.toLowerCase() === DEFAULT_ADMIN_USERNAME)) return;
-  saveStoredUsers([{ username: DEFAULT_ADMIN_USERNAME, passwordHash: DEFAULT_ADMIN_PASSWORD_HASH, role: 'admin', name: 'Admin User', active: true }, ...existing]);
+async function ensureSeedAdminUser() {
+  if (typeof firebase === 'undefined') return;
+  const adminDoc = await window.db.collection('users').doc(DEFAULT_ADMIN_USERNAME).get();
+  if (adminDoc.exists) return;
+
+  const adminData = {
+    username: DEFAULT_ADMIN_USERNAME,
+    passwordHash: DEFAULT_ADMIN_PASSWORD_HASH,
+    role: 'admin',
+    name: 'Admin User',
+    active: true
+  };
+
+  // Pre-create standard auth user if it doesn't exist
+  try {
+    const fakeEmail = `${DEFAULT_ADMIN_USERNAME}@orioncare-pms.internal`;
+    await window.auth.createUserWithEmailAndPassword(fakeEmail, 'Dmc@123');
+  } catch (e) {
+    // If user already exists in auth, ignore
+  }
+
+  await window.db.collection('users').doc(DEFAULT_ADMIN_USERNAME).set(adminData);
 }
 
 //  Storage 
-function getPatients() {
-  try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; }
-  catch { return []; }
+//  Firebase Database Sync helpers
+let patientsCache = (function() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch(e) { return []; }
+})();
+let usersCache = [];
+
+function showSyncState(state, message) {
+  const pill = document.getElementById('syncStatusPill');
+  const text = document.getElementById('syncStatusText');
+  if (!pill || !text) return;
+
+  text.textContent = message || (state === 'syncing' ? 'Syncing...' : 'Synced');
+  pill.classList.remove('hidden', 'syncing', 'synced');
+  pill.classList.add(state);
+
+  if (state === 'synced') {
+    setTimeout(() => {
+      pill.classList.add('hidden');
+    }, 2500);
+  }
 }
+
+// Initialize real-time listeners for patients and users
+if (typeof firebase !== 'undefined') {
+  // Sync Patients
+  window.db.collection('patients').onSnapshot(snapshot => {
+    if (snapshot && snapshot.docs) {
+      patientsCache = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      savePatients(patientsCache);
+    }
+    if (typeof renderDashboard === 'function') renderDashboard();
+    if (typeof renderRecords === 'function') renderRecords();
+    if (typeof renderReport === 'function') renderReport();
+    showSyncState('synced', 'Synced & Up to Date');
+  }, err => {
+    console.error("Firestore sync patients error:", err);
+  });
+
+  // Sync Users
+  window.db.collection('users').onSnapshot(snapshot => {
+    usersCache = snapshot.docs.map(doc => doc.data());
+    if (typeof renderUserManagement === 'function') renderUserManagement();
+  }, err => {
+    console.error("Firestore sync users error:", err);
+  });
+}
+
+function getPatients() {
+  return patientsCache;
+}
+
 function savePatients(arr) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(arr));
+  // Offline-fallback save
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(arr)); } catch(e) {}
 }
 
 function getStoredUsers() {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(USERS_KEY)) || [];
-    return Array.isArray(parsed) ? parsed.map(normalizeUserRecord).filter(Boolean) : [];
-  } catch {
-    return [];
-  }
+  return usersCache;
 }
+
 function saveStoredUsers(arr) {
-  const normalized = Array.isArray(arr) ? arr.map(normalizeUserRecord).filter(Boolean) : [];
-  localStorage.setItem(USERS_KEY, JSON.stringify(normalized));
+  // Offline-fallback save
+  try { localStorage.setItem(USERS_KEY, JSON.stringify(arr)); } catch(e) {}
 }
+
 function isUsernameTaken(username) {
   return getAllUsers().some(u => u.username.toLowerCase() === (username || '').toLowerCase());
 }
+
 function getAllUsers() {
   return getStoredUsers();
 }
@@ -158,6 +221,7 @@ function getVisiblePatients() {
   if (current.role === 'admin') return all;
   return all.filter(p => p.owner === current.id || p.owner === current.username);
 }
+
 function showLogin() {
   document.getElementById('signupCard').classList.add('hidden');
   document.getElementById('loginCard').classList.remove('hidden');
@@ -179,7 +243,8 @@ function clearSignupFields() {
     if (el) el.value = '';
   });
 }
-function doSignup() {
+
+async function doSignup() {
   const name = document.getElementById('signupFullName').value.trim();
   const username = document.getElementById('signupUsername').value.trim();
   const password = document.getElementById('signupPassword').value;
@@ -194,12 +259,17 @@ function doSignup() {
     err.classList.remove('hidden');
     return;
   }
+  if (password.length < 8) {
+    err.textContent = 'Password must be at least 8 characters long for HIPAA compliance.';
+    err.classList.remove('hidden');
+    return;
+  }
   if (password !== confirm) {
     err.textContent = 'Passwords do not match.';
     err.classList.remove('hidden');
     return;
   }
-  if (username.toLowerCase() === 'admin' && getStoredUsers().length > 0) {
+  if (username.toLowerCase() === 'admin' && getAllUsers().length > 0) {
     err.textContent = 'This username is already reserved for an existing admin account.';
     err.classList.remove('hidden');
     return;
@@ -210,19 +280,88 @@ function doSignup() {
     return;
   }
 
-  const users = getStoredUsers();
-  const role = users.length === 0 && username.toLowerCase() === 'admin' ? 'admin' : 'normal';
-  users.push({ username, passwordHash: hashPassword(password), role, name, active: true });
-  saveStoredUsers(users);
+  try {
+    const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(username);
+    const fakeEmail = isEmail ? username.toLowerCase() : `${username.toLowerCase()}@orioncare-pms.internal`;
+    const userCredential = await window.auth.createUserWithEmailAndPassword(fakeEmail, password);
+    const role = getAllUsers().length === 0 && username.toLowerCase() === 'admin' ? 'admin' : 'normal';
 
-  success.textContent = 'Account created successfully. Please sign in.';
-  success.classList.remove('hidden');
-  clearSignupFields();
-  setTimeout(() => {
-    showLogin();
-    document.getElementById('loginUser').value = username;
-    document.getElementById('loginPass').focus();
-  }, 1000);
+    const userData = {
+      uid: userCredential.user.uid,
+      username,
+      passwordHash: hashPassword(password), // keep for backwards compatibility if needed
+      role,
+      name,
+      active: true
+    };
+
+    await window.db.collection('users').doc(username.toLowerCase()).set(userData);
+
+    logAuditEvent('USER_SIGNUP', { username, role });
+
+    success.textContent = 'Account created successfully. Please sign in.';
+    success.classList.remove('hidden');
+    clearSignupFields();
+    setTimeout(() => {
+      showLogin();
+      document.getElementById('loginUser').value = username;
+      document.getElementById('loginPass').focus();
+    }, 1000);
+  } catch (error) {
+    err.textContent = error.message;
+    err.classList.remove('hidden');
+  }
+}
+
+//  Audit Logging Framework 
+async function logAuditEvent(action, details = {}) {
+  const user = currentUser();
+  const logEntry = {
+    timestamp: new Date().toISOString(),
+    user: user ? user.username : 'anonymous',
+    role: user ? user.role : 'none',
+    action,
+    details
+  };
+  try {
+    if (window.db && typeof window.db.collection === 'function') {
+      window.db.collection('audit_logs').add(logEntry).catch(() => {});
+    }
+  } catch (e) { /* silent offline fallback */ }
+}
+
+//  2-Hour Session Inactivity Auto-Logout (Ward Workflow Optimized) 
+const INACTIVITY_TIMEOUT_MS = 120 * 60 * 1000; // 120 Minutes (2 Hours)
+let _lastUserActivityTime = Date.now();
+let _sessionInactivityTimer = null;
+
+function resetInactivityTimer() {
+  _lastUserActivityTime = Date.now();
+}
+
+function startInactivityMonitor() {
+  stopInactivityMonitor();
+  _lastUserActivityTime = Date.now();
+  ['mousemove', 'keydown', 'click', 'scroll', 'touchstart'].forEach(evt => {
+    window.addEventListener(evt, resetInactivityTimer, { passive: true });
+  });
+  _sessionInactivityTimer = setInterval(() => {
+    if (!isLoggedIn()) return;
+    const inactiveMs = Date.now() - _lastUserActivityTime;
+    if (inactiveMs >= INACTIVITY_TIMEOUT_MS) { // 2 Hours
+      doLogout('inactivity');
+    }
+  }, 30000);
+}
+
+function stopInactivityMonitor() {
+  if (_sessionInactivityTimer) {
+    clearInterval(_sessionInactivityTimer);
+    _sessionInactivityTimer = null;
+  }
+  ['mousemove', 'keydown', 'click', 'scroll', 'touchstart'].forEach(evt => {
+    window.removeEventListener(evt, resetInactivityTimer);
+  });
 }
 
 function showApp() {
@@ -232,6 +371,7 @@ function showApp() {
   injectCustomInsuranceOptions();
   injectCustomCauseOptions();
   updateClock();
+  startInactivityMonitor();
   showPage(isAdmin() ? 'dashboard' : 'newPatient');
 }
 
@@ -244,56 +384,84 @@ function currentUser() {
   try { return JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); }
   catch { return null; }
 }
-function isAdmin() { return currentUser()?.role === 'admin'; }
+var isAdmin = function() { return currentUser()?.role === 'admin'; }
 
-function doLogin() {
+async function doLogin() {
   const user = document.getElementById('loginUser').value.trim();
   const pass = document.getElementById('loginPass').value;
   const err  = document.getElementById('loginError');
   err.classList.add('hidden');
 
-  const match = getAllUsers().find(u => u.username.toLowerCase() === user.toLowerCase());
-  if (match) {
-    if (!isUserActive(match)) {
-      err.textContent = 'Account deactivated. Please contact an administrator.';
-      err.classList.remove('hidden');
-      return;
+  try {
+    const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user);
+    const fakeEmail = isEmail ? user.toLowerCase() : `${user.toLowerCase()}@orioncare-pms.internal`;
+    
+    // Auth login
+    const userCredential = await window.auth.signInWithEmailAndPassword(fakeEmail, pass);
+    
+    // Fetch user metadata document directly from firestore
+    const userDoc = await window.db.collection('users').doc(user.toLowerCase()).get();
+    if (userDoc.exists) {
+      const userData = userDoc.data();
+      if (!isUserActive(userData)) {
+        err.textContent = 'Account deactivated. Please contact an administrator.';
+        err.classList.remove('hidden');
+        window.auth.signOut();
+        return;
+      }
+      localStorage.setItem(SESSION_KEY, JSON.stringify({ username: userData.username, name: userData.name, role: userData.role }));
+      err.classList.add('hidden');
+      logAuditEvent('USER_LOGIN', { username: userData.username });
+      showApp();
+    } else {
+      // Fallback in case document ID is different (e.g. capitalized)
+      const querySnap = await window.db.collection('users').where("uid", "==", userCredential.user.uid).get();
+      if (!querySnap.empty) {
+        const userData = querySnap.docs[0].data();
+        if (!isUserActive(userData)) {
+          err.textContent = 'Account deactivated. Please contact an administrator.';
+          err.classList.remove('hidden');
+          window.auth.signOut();
+          return;
+        }
+        localStorage.setItem(SESSION_KEY, JSON.stringify({ username: userData.username, name: userData.name, role: userData.role }));
+        err.classList.add('hidden');
+        logAuditEvent('USER_LOGIN', { username: userData.username });
+        showApp();
+      } else {
+        // Fallback info if firestore doc isn't created yet
+        localStorage.setItem(SESSION_KEY, JSON.stringify({ username: user, name: user, role: 'normal' }));
+        err.classList.add('hidden');
+        logAuditEvent('USER_LOGIN', { username: user });
+        showApp();
+      }
     }
-    if (match.passwordHash !== hashPassword(pass)) {
-      err.textContent = 'Invalid username or password.';
-      err.classList.remove('hidden');
-      document.getElementById('loginPass').value = '';
-      return;
-    }
-    localStorage.setItem(SESSION_KEY, JSON.stringify({ username: match.username, name: match.name, role: match.role }));
-    err.classList.add('hidden');
-    showApp();
-  } else {
+  } catch (e) {
     err.textContent = 'Invalid username or password.';
     err.classList.remove('hidden');
     document.getElementById('loginPass').value = '';
   }
 }
-function doLogout() {
+function doLogout(reason) {
+  stopInactivityMonitor();
+  logAuditEvent('USER_LOGOUT', { reason: reason || 'manual' });
+  window.auth.signOut();
   localStorage.removeItem(SESSION_KEY);
   document.getElementById('appShell').classList.add('hidden');
   document.getElementById('loginScreen').classList.remove('hidden');
   document.getElementById('loginUser').value = '';
   document.getElementById('loginPass').value = '';
   document.body.classList.remove('role-admin', 'role-normal');
+  if (reason === 'inactivity') {
+    const err = document.getElementById('loginError');
+    if (err) {
+      err.textContent = 'Session timed out after 2 hours of inactivity. Please sign in again.';
+      err.classList.remove('hidden');
+    }
+  }
 }
 
-function sanitizeUsers() {
-  const stored = getStoredUsers();
-  const filtered = stored.filter(u => u.username && u.username.toLowerCase() !== 'nurse');
-  const changed = filtered.length !== stored.length || filtered.some((u, i) => {
-    const prev = stored[i];
-    return !prev || prev.username !== u.username || prev.passwordHash !== u.passwordHash || prev.role !== u.role || prev.name !== u.name || prev.active !== u.active;
-  });
-  if (changed) saveStoredUsers(filtered);
-}
-
-//  Role-based access control 
+// ── Role-Based Access Control & Navigation ──
 function applyRoleUI() {
   const user = currentUser();
   if (!user) return;
@@ -322,6 +490,8 @@ const PAGE_TITLES = { dashboard:'Dashboard', newPatient:'New Patient', records:'
 const ADMIN_ONLY_PAGES = ['dashboard', 'management'];
 
 function showPage(name) {
+  if (typeof saveDraftNow === 'function') saveDraftNow();
+
   // Guard: normal users can't open admin-only pages, even via console/hash tricks
   if (ADMIN_ONLY_PAGES.includes(name) && !isAdmin()) {
     name = 'newPatient';
@@ -1044,33 +1214,57 @@ function handleFormAutoAdvance() {
   const editing = !!document.getElementById('editId').value;
   if (editing) return;
 
-  const sectionRules = {
-    'section-patient-info': ['patientId', 'fullName', 'dob', 'age', 'sex'],
-    'section-clinical-details': ['woundCause', 'woundStatus', 'daysSinceInjury', 'gpConsultation']
-  };
+  const form = document.getElementById('patientForm');
+  if (!form) return;
 
-  Object.entries(sectionRules).forEach(([sectionId, fieldIds]) => {
-    const section = document.getElementById(sectionId);
-    if (!section || section.dataset.autoAdvanced === '1') return;
-    const isComplete = fieldIds.every(id => {
+  // Rule 1: Once Personal Info is complete, scroll smoothly to Insurance Details
+  if (form.dataset.personalInfo_autoAdvanced !== '1') {
+    const personalFields = ['patientId', 'fullName', 'dob', 'age', 'sex'];
+    const personalComplete = personalFields.every(id => {
       const el = document.getElementById(id);
       return el && String(el.value || '').trim() !== '';
     });
 
-    if (!isComplete) return;
+    if (personalComplete) {
+      form.dataset.personalInfo_autoAdvanced = '1';
+      setTimeout(() => {
+        const stillComplete = personalFields.every(id => {
+          const el = document.getElementById(id);
+          return el && String(el.value || '').trim() !== '';
+        });
+        if (stillComplete) {
+          scrollToSection('insuranceTypeSearch');
+        }
+      }, 200);
+      return; // Do not process Rule 2 in the same turn
+    }
+  }
 
-    section.dataset.autoAdvanced = '1';
-    const nextId = sectionId === 'section-patient-info' ? 'section-clinical-details' : 'section-admin-info';
-    setTimeout(() => {
-      const stillComplete = fieldIds.every(id => {
-        const el = document.getElementById(id);
-        return el && String(el.value || '').trim() !== '';
-      });
-      if (stillComplete) {
-        scrollToSection(nextId);
+  // Rule 2: Only autoscroll to Admin section if user is actively interacting with Clinical Details section
+  if (form.dataset.personalInfo_autoAdvanced === '1' && form.dataset.clinicalDetails_autoAdvanced !== '1') {
+    const clinicalFields = ['woundCause', 'woundStatus', 'daysSinceInjury', 'gpConsultation'];
+    const clinicalComplete = clinicalFields.every(id => {
+      const el = document.getElementById(id);
+      return el && String(el.value || '').trim() !== '';
+    });
+
+    if (clinicalComplete) {
+      const activeEl = document.activeElement;
+      const isClinicalActive = activeEl && (
+        activeEl.id === 'woundCauseText' ||
+        activeEl.id === 'daysSinceInjury' ||
+        activeEl.closest('#woundStatusPills') ||
+        activeEl.closest('#gpPills')
+      );
+
+      if (isClinicalActive) {
+        form.dataset.clinicalDetails_autoAdvanced = '1';
+        setTimeout(() => {
+          scrollToSection('section-admin-info');
+        }, 250);
       }
-    }, 220);
-  });
+    }
+  }
 }
 
 function scrollToSection(id) {
@@ -1109,15 +1303,18 @@ async function savePatient(event) {
 
   //  Required field validation 
   const required = [
-    { id: 'patientId',       label: 'Patient ID',        hint: 'e.g. MSW-2025-001' },
-    { id: 'fullName',        label: 'Full Name',          hint: 'Full name of the patient' },
-    { id: 'dob',             label: 'Date of Birth',      hint: 'Pick from the date field' },
-    { id: 'age',             label: 'Age',                hint: 'Auto-filled from DOB' },
-    { id: 'sex',             label: 'Sex',                hint: 'Select Male or Female' },
-    { id: 'woundCause',      label: 'Cause of Wound',     hint: 'Search and select a cause' },
-    { id: 'woundStatus',     label: 'Wound Status',       hint: 'Select Clean, Infected, etc.' },
-    { id: 'daysSinceInjury', label: 'Follow-up Date',     hint: 'Pick follow-up date' },
-    { id: 'gpConsultation',  label: 'GP Consultation',    hint: 'Select Yes or No' },
+    { id: 'patientId',       label: 'Patient ID',                hint: 'e.g. MSW-2025-001' },
+    { id: 'fullName',        label: 'Full Name',                 hint: 'Full name of the patient' },
+    { id: 'dob',             label: 'Date of Birth',             hint: 'Pick from the date field' },
+    { id: 'age',             label: 'Age',                       hint: 'Auto-filled from DOB' },
+    { id: 'sex',             label: 'Sex',                       hint: 'Select Male or Female' },
+    { id: 'phone',           label: 'Phone Number',              hint: '10 digits starting with 07' },
+    { id: 'insuranceType',   label: 'Insurance Type',            hint: 'Search and select an insurance' },
+    { id: 'insuranceNo',     label: 'Affiliate / Policy Number', hint: 'e.g. RAMA-123456' },
+    { id: 'woundCause',      label: 'Cause of Wound',            hint: 'Search and select a cause' },
+    { id: 'woundStatus',     label: 'Wound Status',              hint: 'Select Clean, Infected, etc.' },
+    { id: 'daysSinceInjury', label: 'Follow-up Date',            hint: 'Pick follow-up date' },
+    { id: 'gpConsultation',  label: 'GP Consultation',           hint: 'Select Yes or No' },
   ];
   const missing = required.filter(f => !document.getElementById(f.id)?.value?.trim());
   if (missing.length) {
@@ -1140,6 +1337,16 @@ async function savePatient(event) {
     const wrap = dobEl.closest('.nxt-field');
     if (wrap) wrap.classList.add('nxt-field-error');
     showFormError([{ id: 'dob', label: 'Date of Birth', hint: 'Must be in valid DD/MM/YYYY format and not in the future' }]);
+    return;
+  }
+
+  // Validate Phone format (Must be exactly 10 digits starting with 07 if entered)
+  const phoneVal = document.getElementById('phone')?.value.trim();
+  if (phoneVal && (!/^07\d{8}$/.test(phoneVal))) {
+    const phoneEl = document.getElementById('phone');
+    const wrap = phoneEl.closest('.nxt-field');
+    if (wrap) wrap.classList.add('nxt-field-error');
+    showFormError([{ id: 'phone', label: 'Phone Number', hint: 'Must be exactly 10 digits starting with 07 (e.g. 0788123456)' }]);
     return;
   }
   // Clear any previous errors
@@ -1184,17 +1391,43 @@ async function savePatient(event) {
     owner:           existing?.owner || currentUser()?.id || currentUser()?.username || 'unknown',
   };
 
+  showSyncState('syncing', 'Saving & Syncing...');
+
+  // Optimistic local memory update (0 ms UI lag)
   if (editId) {
-    const idx = patients.findIndex(p => p.id === editId);
-    if (idx !== -1) patients[idx] = record;
+    const idx = patientsCache.findIndex(p => p.id === editId);
+    if (idx !== -1) patientsCache[idx] = record;
   } else {
-    patients.push(record);
+    record.id = String(Date.now());
+    patientsCache.push(record);
   }
 
+  savePatients(patientsCache);
+  if (typeof renderRecords === 'function') renderRecords();
+  if (typeof renderReport === 'function') renderReport();
 
+  // Non-blocking background cloud sync
+  (async () => {
+    try {
+      if (typeof window.db !== 'undefined' && window.db.collection) {
+        if (editId) {
+          await window.db.collection('patients').doc(editId).set(record);
+        } else {
+          const docRef = window.db.collection('patients').doc();
+          record.id = docRef.id;
+          await docRef.set(record);
+        }
+      }
+      showSyncState('synced', 'Synced & Up to Date');
+    } catch(err) {
+      console.warn("Firestore sync warning, saved locally:", err);
+      showSyncState('synced', 'Saved Locally');
+    }
+  })();
 
-  savePatients(patients);
   clearDraftSilently();
+
+  logAuditEvent('PATIENT_RECORD_SAVED', { patientId: record.patientId, fullName: record.fullName, isEdit: !!editId });
 
   showSuccessModal("Patient saved successfully!");
 
@@ -1228,6 +1461,7 @@ function clearForm() {
   document.getElementById('patientForm').reset();
   document.getElementById('editId').value = '';
   clearDraftSilently();
+  if (typeof clearReturningPatientSelection === 'function') clearReturningPatientSelection();
   // Reset pill groups
   document.querySelectorAll('.nxt-pill').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('#sex,#woundStatus,#gpConsultation,#woundCause,#insuranceType').forEach(h => h.value = '');
@@ -1272,14 +1506,30 @@ function clearFieldError(id) {
 }
 
 function attachLiveValidation() {
-  const requiredIds = ['patientId','fullName','dob','age','daysSinceInjury'];
-  requiredIds.forEach(id => {
+  const formFields = ['patientId','fullName','dob','age','phone','daysSinceInjury','insuranceNo','insuranceTypeText','woundCauseText','notes'];
+  formFields.forEach(id => {
     const el = document.getElementById(id);
     if (!el || el.dataset.liveValidationBound) return;
     el.dataset.liveValidationBound = '1';
     el.addEventListener('input', () => clearFieldError(id));
     el.addEventListener('blur', () => clearFieldError(id));
+    el.addEventListener('focus', () => {
+      if (typeof closeReturningPatientDropdownNow === 'function') closeReturningPatientDropdownNow();
+    });
   });
+
+  const phoneEl = document.getElementById('phone');
+  if (phoneEl && !phoneEl.dataset.phoneMaskBound) {
+    phoneEl.dataset.phoneMaskBound = '1';
+    phoneEl.addEventListener('input', e => {
+      let val = e.target.value.replace(/\D/g, ''); // strip non-digits
+      if (val.length > 10) val = val.slice(0, 10);
+      e.target.value = val;
+      if (val.length === 10 && /^07\d{8}$/.test(val)) {
+        clearFieldError('phone');
+      }
+    });
+  }
 }
 
 //  Draft Autosave (New Patient form only — never used while editing) 
@@ -1288,27 +1538,29 @@ const DRAFT_FIELD_IDS = [
   'patientId','fullName','dob','age','phone',
   'sex','insuranceType','insuranceTypeText','insuranceNo',
   'woundCause','woundCauseText','woundStatus',
-  'daysSinceInjury','gpConsultation','notes'
+  'daysSinceInjury','gpConsultation','notes','returningPatientInput','isReturningPatient'
 ];
 let _draftSaveTimer = null;
 
-function saveDraftDebounced() {
+function saveDraftNow() {
   if (document.getElementById('editId')?.value) return; // never draft-save while editing an existing patient
+  const data = {};
+  let hasContent = false;
+  DRAFT_FIELD_IDS.forEach(id => {
+    const el = document.getElementById(id);
+    const val = el ? el.value : '';
+    data[id] = val;
+    if (val && String(val).trim()) hasContent = true;
+  });
+  try {
+    if (hasContent) localStorage.setItem(DRAFT_KEY, JSON.stringify(data));
+    else localStorage.removeItem(DRAFT_KEY);
+  } catch (e) { /* storage unavailable — fail silently */ }
+}
+
+function saveDraftDebounced() {
   clearTimeout(_draftSaveTimer);
-  _draftSaveTimer = setTimeout(() => {
-    const data = {};
-    let hasContent = false;
-    DRAFT_FIELD_IDS.forEach(id => {
-      const el = document.getElementById(id);
-      const val = el ? el.value : '';
-      data[id] = val;
-      if (val && val.trim()) hasContent = true;
-    });
-    try {
-      if (hasContent) localStorage.setItem(DRAFT_KEY, JSON.stringify(data));
-      else localStorage.removeItem(DRAFT_KEY);
-    } catch (e) { /* storage unavailable — fail silently */ }
-  }, 400);
+  _draftSaveTimer = setTimeout(saveDraftNow, 100);
 }
 
 function attachDraftAutosave() {
@@ -1316,7 +1568,8 @@ function attachDraftAutosave() {
   if (!form || form.dataset.draftBound) return;
   form.dataset.draftBound = '1';
   form.addEventListener('input', saveDraftDebounced);
-  form.addEventListener('change', saveDraftDebounced);
+  form.addEventListener('change', saveDraftNow);
+  form.addEventListener('blur', saveDraftNow, true);
 }
 
 function restoreDraftIfAny() {
@@ -1329,7 +1582,7 @@ function restoreDraftIfAny() {
 
   DRAFT_FIELD_IDS.forEach(id => {
     const el = document.getElementById(id);
-    if (el && data[id]) el.value = data[id];
+    if (el && data[id] !== undefined) el.value = data[id];
   });
 
   // Re-sync pill groups with restored hidden values
@@ -1342,6 +1595,16 @@ function restoreDraftIfAny() {
   if (data.woundCause) document.getElementById('woundCauseSearch')?.classList.add('is-selected');
 
   if (typeof calcAgeFromDob === 'function' && data.dob) calcAgeFromDob();
+
+  if (data.isReturningPatient === 'true') {
+    const summaryEl = document.getElementById('loadedPatientSummary');
+    if (summaryEl && data.fullName) summaryEl.textContent = `${data.fullName} — ${data.patientId || ''}`;
+    document.getElementById('returningPatientBadge')?.classList.remove('hidden');
+    document.getElementById('clearReturningPatientBtn')?.classList.remove('hidden');
+  } else {
+    document.getElementById('returningPatientBadge')?.classList.add('hidden');
+    document.getElementById('clearReturningPatientBtn')?.classList.add('hidden');
+  }
 
   document.getElementById('draftBanner')?.classList.remove('hidden');
 }
@@ -1583,10 +1846,23 @@ function renderRecords() {
     return;
   }
 
-  tbody.innerHTML = [...filtered].reverse().map(p => `
+  // Calculate visit counts per patientId / fullName for recurring badges
+  const allPtsForCounts = getPatients() || [];
+  const visitCounts = {};
+  allPtsForCounts.forEach(pt => {
+    const k = (pt.patientId || pt.fullName || '').trim().toLowerCase();
+    if (k) visitCounts[k] = (visitCounts[k] || 0) + 1;
+  });
+
+  tbody.innerHTML = [...filtered].reverse().map(p => {
+    const key = (p.patientId || p.fullName || '').trim().toLowerCase();
+    const vCount = visitCounts[key] || 1;
+    const recurringBadge = vCount > 1 ? `<span class="nxt-recurring-tag" title="${vCount} visits recorded">Recurring (${vCount})</span>` : '';
+
+    return `
     <tr>
       <td><code>${escHtml(p.patientId)}</code></td>
-      <td>${escHtml(p.fullName)}</td>
+      <td>${escHtml(p.fullName)}${recurringBadge}</td>
       <td>${escHtml(formatDob(p.dob))}</td>
       <td>${escHtml(p.age)}</td>
       <td>${escHtml(p.sex)}</td>
@@ -1613,13 +1889,57 @@ function renderRecords() {
           </button>
         </div>
       </td>
-    </tr>`).join('');
+    </tr>`;
+  }).join('');
 }
 
 //  View / Edit / Delete 
 function viewPatient(id) {
   const p = findPatientRecord(id);
   if (!p) return;
+
+  const allRecords = getPatients() || [];
+  const pKey = (p.patientId || p.fullName || '').trim().toLowerCase();
+  const patientVisits = allRecords.filter(pt => (pt.patientId || pt.fullName || '').trim().toLowerCase() === pKey);
+
+  let historyHtml = '';
+  if (patientVisits.length > 1) {
+    const sortedVisits = [...patientVisits].sort((a, b) => (b.dateISO || '').localeCompare(a.dateISO || ''));
+    historyHtml = `
+      <div class="nxt-visit-history-box">
+        <div class="nxt-visit-history-title">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 8v4l3 3"/><circle cx="12" cy="12" r="10"/></svg>
+          Visit History Timeline (${sortedVisits.length} visits recorded)
+        </div>
+        <table class="nxt-visit-table">
+          <thead>
+            <tr>
+              <th>Date Seen</th>
+              <th>Shift</th>
+              <th>Wound Status</th>
+              <th>Cause</th>
+              <th>Follow-up</th>
+              <th>GP Consult</th>
+              <th>Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${sortedVisits.map(v => `
+              <tr>
+                <td><strong>${escHtml(v.date || v.dateISO)}</strong> ${escHtml(v.timeSeen || '')}</td>
+                <td>${shiftBadge(v.shift)}</td>
+                <td>${woundBadge(v.woundStatus)}</td>
+                <td>${escHtml(v.woundCause || '—')}</td>
+                <td>${escHtml(v.daysSinceInjury || '—')}</td>
+                <td>${escHtml(v.gpConsultation || '—')}</td>
+                <td>${escHtml(v.notes || '—')}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>`;
+  }
+
   document.getElementById('viewModalBody').innerHTML = `
     <div class="detail-grid">
       <div class="detail-item"><span class="detail-label">Patient ID</span><span class="detail-value"><code>${escHtml(p.patientId)}</code></span></div>
@@ -1638,7 +1958,8 @@ function viewPatient(id) {
       <div class="detail-item"><span class="detail-label">Date Attended</span><span class="detail-value">${escHtml(p.date)}</span></div>
       <div class="detail-item"><span class="detail-label">Time Seen</span><span class="detail-value">${escHtml(p.timeSeen)}</span></div>
       ${p.notes ? `<div class="detail-item full"><span class="detail-label">Notes</span><span class="detail-value">${escHtml(p.notes)}</span></div>` : ''}
-    </div>`;
+    </div>
+    ${historyHtml}`;
   document.getElementById('viewModal').classList.remove('hidden');
 }
 
@@ -1683,14 +2004,15 @@ function editPatient(id) {
     Update Patient`;
 }
 
-function deletePatient(id) {
+async function deletePatient(id) {
   if (!isAdmin()) return;
   const p = getPatients().find(pt => pt.id === id);
   if (!p) return;
   if (!confirm(`Delete patient "${p.fullName}" (${p.patientId})?\n\nThis action cannot be undone.`)) return;
 
-  savePatients(getPatients().filter(pt => pt.id !== id));
-  renderRecords();
+  logAuditEvent('PATIENT_RECORD_DELETED', { recordId: id, patientId: p.patientId, fullName: p.fullName });
+
+  await window.db.collection('patients').doc(id).delete();
 }
 
 function closeModal(id) {
@@ -1834,6 +2156,175 @@ function pickDropdown(searchId, hiddenId, value, label) {
   clearFieldError(hiddenId);
 }
 
+// ── Returning Patient Autocomplete & Auto-fill ──
+function getUniquePatientsList() {
+  const allPatients = typeof getPatients === 'function' ? (getPatients() || []) : [];
+  const map = new Map();
+  // Sort descending by date/id so latest demographics take precedence
+  const sorted = [...allPatients].reverse();
+  sorted.forEach(p => {
+    const key = (p.patientId || p.fullName || '').trim().toLowerCase();
+    if (key && !map.has(key)) {
+      map.set(key, p);
+    }
+  });
+  return Array.from(map.values());
+}
+
+function closeReturningPatientDropdownNow() {
+  const drop = document.getElementById('returningPatient-drop');
+  if (drop) drop.classList.add('hidden');
+}
+
+function openReturningPatientDropdown() {
+  const drop = document.getElementById('returningPatient-drop');
+  if (!drop) return;
+  filterReturningPatientDropdown();
+  drop.classList.remove('hidden');
+}
+
+function closeReturningPatientDropdownDelay() {
+  setTimeout(() => {
+    closeReturningPatientDropdownNow();
+  }, 100);
+}
+
+function filterReturningPatientDropdown() {
+  const drop = document.getElementById('returningPatient-drop');
+  const input = document.getElementById('returningPatientInput');
+  if (!drop || !input) return;
+
+  const query = input.value.trim().toLowerCase();
+  const patients = getUniquePatientsList();
+
+  const filtered = patients.filter(p => {
+    if (!query) return true;
+    const nameMatch  = (p.fullName || '').toLowerCase().includes(query);
+    const idMatch    = (p.patientId || '').toLowerCase().includes(query);
+    const phoneMatch = (p.phone || '').toLowerCase().includes(query);
+    return nameMatch || idMatch || phoneMatch;
+  });
+
+  if (filtered.length === 0) {
+    drop.innerHTML = `<div class="nxt-drop-item" style="color: #64748b; font-style: italic; padding: 12px;">No matching returning patients found</div>`;
+  } else {
+    drop.innerHTML = filtered.slice(0, 15).map(p => `
+      <div class="nxt-drop-patient-item" onclick="selectReturningPatient('${escHtml(p.id)}')">
+        <div class="nxt-drop-patient-name">
+          <span>${escHtml(p.fullName || 'Unknown')}</span>
+          <span class="nxt-drop-patient-id-tag">${escHtml(p.patientId || 'NO-ID')}</span>
+        </div>
+        <div class="nxt-drop-patient-meta">
+          <span>DOB: ${escHtml(p.dob || 'N/A')} (${escHtml(p.age || '?')} yrs)</span>
+          <span>Sex: ${escHtml(p.sex || 'N/A')}</span>
+          ${p.phone ? `<span>Phone: ${escHtml(p.phone)}</span>` : ''}
+          ${p.insuranceType ? `<span>Ins: ${escHtml(p.insuranceType)}</span>` : ''}
+        </div>
+      </div>
+    `).join('');
+  }
+}
+
+function selectReturningPatient(recordId) {
+  const patients = typeof getPatients === 'function' ? (getPatients() || []) : [];
+  const p = patients.find(pt => pt.id === recordId);
+  if (!p) return;
+
+  const flagEl = document.getElementById('isReturningPatient');
+  if (flagEl) flagEl.value = 'true';
+
+  // Auto-fill fields
+  const fieldsToFill = [
+    { id: 'patientId', val: p.patientId },
+    { id: 'fullName', val: p.fullName },
+    { id: 'dob', val: p.dob },
+    { id: 'age', val: p.age },
+    { id: 'phone', val: p.phone },
+    { id: 'insuranceNo', val: p.insuranceNo }
+  ];
+
+  fieldsToFill.forEach(f => {
+    const el = document.getElementById(f.id);
+    if (el) {
+      el.value = f.val || '';
+      if (f.val) {
+        el.classList.add('field-autofilled');
+        setTimeout(() => el.classList.remove('field-autofilled'), 850);
+        clearFieldError(f.id);
+      }
+    }
+  });
+
+  // Handle Sex Pill
+  if (p.sex && typeof selectPill === 'function') {
+    selectPill('sexPills', 'sex', p.sex);
+    clearFieldError('sex');
+  }
+
+  // Handle Insurance Type Dropdown
+  if (p.insuranceType && typeof pickDropdown === 'function') {
+    pickDropdown('insuranceTypeSearch', 'insuranceType', p.insuranceType, p.insuranceType);
+  }
+
+  // Recalculate age label if DOB is available
+  if (p.dob && typeof calcAgeFromDob === 'function') {
+    calcAgeFromDob();
+  }
+
+  // Update returning patient search input & badge display
+  const input = document.getElementById('returningPatientInput');
+  if (input) {
+    input.value = `${p.fullName} (${p.patientId})`;
+  }
+
+  const summaryEl = document.getElementById('loadedPatientSummary');
+  if (summaryEl) {
+    summaryEl.textContent = `${p.fullName} — ${p.patientId}`;
+  }
+
+  const badge = document.getElementById('returningPatientBadge');
+  if (badge) badge.classList.remove('hidden');
+
+  const clearBtn = document.getElementById('clearReturningPatientBtn');
+  if (clearBtn) clearBtn.classList.remove('hidden');
+
+  const drop = document.getElementById('returningPatient-drop');
+  if (drop) drop.classList.add('hidden');
+
+  // Prevent background autoscroll cascade from jumping past Insurance
+  const form = document.getElementById('patientForm');
+  if (form) {
+    form.dataset.personalInfo_autoAdvanced = '1';
+    delete form.dataset.clinicalDetails_autoAdvanced;
+  }
+
+  // Smoothly scroll directly to Insurance Details section
+  setTimeout(() => {
+    scrollToSection('insuranceTypeSearch');
+  }, 150);
+
+  if (typeof saveDraftNow === 'function') saveDraftNow();
+}
+
+function clearReturningPatientSelection() {
+  const flagEl = document.getElementById('isReturningPatient');
+  if (flagEl) flagEl.value = '';
+
+  const input = document.getElementById('returningPatientInput');
+  if (input) input.value = '';
+
+  const badge = document.getElementById('returningPatientBadge');
+  if (badge) badge.classList.add('hidden');
+
+  const clearBtn = document.getElementById('clearReturningPatientBtn');
+  if (clearBtn) clearBtn.classList.add('hidden');
+
+  const drop = document.getElementById('returningPatient-drop');
+  if (drop) drop.classList.add('hidden');
+
+  if (typeof saveDraftNow === 'function') saveDraftNow();
+}
+
 //  Auto-calc Age from DOB 
 function calcAgeFromDob() {
   const dob = document.getElementById('dob').value.trim();
@@ -1872,11 +2363,8 @@ function calcAgeFromDob() {
 }
 
 //  Boot 
-(function init() {
-  ensureSeedAdminUser();
-  sanitizeUsers();
-
-  // Hide initial loader
+(async function init() {
+  // Hide initial loader immediately so the page is responsive
   const loader = document.getElementById('initialLoader');
   if (loader) loader.classList.add('hidden');
 
@@ -1887,6 +2375,13 @@ function calcAgeFromDob() {
     document.getElementById('appShell').classList.add('hidden');
   }
   updateClock();
+
+  // Run admin seed in the background
+  try {
+    await ensureSeedAdminUser();
+  } catch (err) {
+    console.warn("Background seed failed:", err);
+  }
 })();
 
 //  User Management (Admin only) 
@@ -1923,24 +2418,20 @@ function renderUserManagement() {
   });
 }
 
-function toggleUserStatus(username) {
+async function toggleUserStatus(username) {
   if (username.toLowerCase() === 'admin') return;
   const users = getStoredUsers();
   const u = users.find(x => x.username === username);
   if (u) {
-    u.active = u.active === false ? true : false;
-    saveStoredUsers(users);
-    renderUserManagement();
+    const newActive = u.active === false ? true : false;
+    await window.db.collection('users').doc(username.toLowerCase()).update({ active: newActive });
   }
 }
 
-function deleteUser(username) {
+async function deleteUser(username) {
   if (username.toLowerCase() === 'admin') return;
   if (!confirm(`Are you sure you want to permanently delete user '${username}'?`)) return;
-  let users = getStoredUsers();
-  users = users.filter(x => x.username !== username);
-  saveStoredUsers(users);
-  renderUserManagement();
+  await window.db.collection('users').doc(username.toLowerCase()).delete();
 }
 
 function openEditUserModal(username) {
@@ -1967,7 +2458,7 @@ function closeEditUserModal() {
   document.getElementById('editUserOverlay').classList.add('hidden');
 }
 
-function saveUserEdit() {
+async function saveUserEdit() {
   const username = document.getElementById('editUserUsernameOrig').value;
   const name = document.getElementById('editUserName').value.trim();
   const pass = document.getElementById('editUserPass').value;
@@ -1978,27 +2469,16 @@ function saveUserEdit() {
     return;
   }
 
-  // Built-in admin check
-  if (username.toLowerCase() === 'admin') {
-    const adminMatch = getAllUsers().find(u => u.username === 'admin');
-    if (adminMatch) {
-      adminMatch.name = name;
-      if (pass) adminMatch.passwordHash = hashPassword(pass);
-      saveStoredUsers(getAllUsers().map(u => u.username === 'admin' ? adminMatch : u));
-    }
-  } else {
-    const users = getStoredUsers();
-    const u = users.find(x => x.username === username);
-    if (u) {
-      u.name = name;
-      u.role = role;
-      if (pass) u.passwordHash = hashPassword(pass);
-      saveStoredUsers(users);
-    }
+  const updates = { name };
+  if (username.toLowerCase() !== 'admin') {
+    updates.role = role;
   }
-  
+  if (pass) {
+    updates.passwordHash = hashPassword(pass);
+  }
+
+  await window.db.collection('users').doc(username.toLowerCase()).update(updates);
   closeEditUserModal();
-  renderUserManagement();
 }
 
 //  Insurance Management (Admin only) 
