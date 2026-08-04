@@ -122,7 +122,7 @@ async function ensureSeedAdminUser() {
     username: DEFAULT_ADMIN_USERNAME,
     passwordHash: DEFAULT_ADMIN_PASSWORD_HASH,
     role: 'admin',
-    name: 'Admin User',
+    name: 'ADMIN USER',
     active: true
   };
 
@@ -147,6 +147,98 @@ let patientsCache = (function() {
 })();
 let usersCache = [];
 
+function attachUppercaseNameListeners() {
+  const nameFieldIds = ['fullName', 'signupFullName', 'editUserName', 'nurseName'];
+  nameFieldIds.forEach(id => {
+    const el = document.getElementById(id);
+    if (el && !el.dataset.uppercaseBound) {
+      el.dataset.uppercaseBound = '1';
+      el.addEventListener('input', () => {
+        const start = el.selectionStart;
+        const end = el.selectionEnd;
+        const upper = el.value.toUpperCase();
+        if (el.value !== upper) {
+          el.value = upper;
+          if (start !== null && end !== null) {
+            try { el.setSelectionRange(start, end); } catch(e) {}
+          }
+        }
+      });
+    }
+  });
+}
+
+function migrateSavedNamesToUppercase() {
+  // 1. Patients Migration
+  let patientsChanged = false;
+  if (Array.isArray(patientsCache)) {
+    patientsCache.forEach(p => {
+      if (p && typeof p.fullName === 'string') {
+        const upper = p.fullName.trim().toUpperCase();
+        if (p.fullName !== upper) {
+          p.fullName = upper;
+          patientsChanged = true;
+          if (typeof window.db !== 'undefined' && window.db.collection && p.id) {
+            window.db.collection('patients').doc(p.id).update({ fullName: upper }).catch(err => {
+              console.warn("Firestore patient name migration warning:", p.id, err);
+            });
+          }
+        }
+      }
+    });
+  }
+  if (patientsChanged) {
+    savePatients(patientsCache);
+  }
+
+  // 2. Users Migration
+  let usersChanged = false;
+  if (Array.isArray(usersCache)) {
+    usersCache.forEach(u => {
+      if (u && typeof u.name === 'string') {
+        const upper = u.name.trim().toUpperCase();
+        if (u.name !== upper) {
+          u.name = upper;
+          usersChanged = true;
+          if (typeof window.db !== 'undefined' && window.db.collection && u.username) {
+            window.db.collection('users').doc(u.username.toLowerCase()).update({ name: upper }).catch(err => {
+              console.warn("Firestore user name migration warning:", u.username, err);
+            });
+          }
+        }
+      }
+    });
+  }
+  if (usersChanged) {
+    saveStoredUsers(usersCache);
+  }
+
+  // 3. Active Session Migration
+  try {
+    const rawSession = localStorage.getItem(SESSION_KEY);
+    if (rawSession) {
+      const sess = JSON.parse(rawSession);
+      if (sess && typeof sess.name === 'string' && sess.name !== sess.name.trim().toUpperCase()) {
+        sess.name = sess.name.trim().toUpperCase();
+        localStorage.setItem(SESSION_KEY, JSON.stringify(sess));
+        const nameEl = document.querySelector('.sidebar-user .user-name');
+        if (nameEl) nameEl.textContent = sess.name;
+      }
+    }
+  } catch(e) {}
+}
+
+// Initial migration on local storage load
+migrateSavedNamesToUppercase();
+
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', attachUppercaseNameListeners);
+  } else {
+    attachUppercaseNameListeners();
+  }
+}
+
 function showSyncState(state, message) {
   const pill = document.getElementById('syncStatusPill');
   const text = document.getElementById('syncStatusText');
@@ -169,6 +261,7 @@ if (typeof firebase !== 'undefined') {
   window.db.collection('patients').onSnapshot(snapshot => {
     if (snapshot && snapshot.docs) {
       patientsCache = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      migrateSavedNamesToUppercase();
       savePatients(patientsCache);
     }
     if (typeof renderDashboard === 'function') renderDashboard();
@@ -182,6 +275,7 @@ if (typeof firebase !== 'undefined') {
   // Sync Users
   window.db.collection('users').onSnapshot(snapshot => {
     usersCache = snapshot.docs.map(doc => doc.data());
+    migrateSavedNamesToUppercase();
     if (typeof renderUserManagement === 'function') renderUserManagement();
   }, err => {
     console.error("Firestore sync users error:", err);
@@ -245,7 +339,7 @@ function clearSignupFields() {
 }
 
 async function doSignup() {
-  const name = document.getElementById('signupFullName').value.trim();
+  const name = document.getElementById('signupFullName').value.trim().toUpperCase();
   const username = document.getElementById('signupUsername').value.trim();
   const password = document.getElementById('signupPassword').value;
   const confirm = document.getElementById('signupConfirmPassword').value;
@@ -409,7 +503,7 @@ async function doLogin() {
         window.auth.signOut();
         return;
       }
-      localStorage.setItem(SESSION_KEY, JSON.stringify({ username: userData.username, name: userData.name, role: userData.role }));
+      localStorage.setItem(SESSION_KEY, JSON.stringify({ username: userData.username, name: (userData.name || '').toUpperCase(), role: userData.role }));
       err.classList.add('hidden');
       logAuditEvent('USER_LOGIN', { username: userData.username });
       showApp();
@@ -424,13 +518,13 @@ async function doLogin() {
           window.auth.signOut();
           return;
         }
-        localStorage.setItem(SESSION_KEY, JSON.stringify({ username: userData.username, name: userData.name, role: userData.role }));
+        localStorage.setItem(SESSION_KEY, JSON.stringify({ username: userData.username, name: (userData.name || '').toUpperCase(), role: userData.role }));
         err.classList.add('hidden');
         logAuditEvent('USER_LOGIN', { username: userData.username });
         showApp();
       } else {
         // Fallback info if firestore doc isn't created yet
-        localStorage.setItem(SESSION_KEY, JSON.stringify({ username: user, name: user, role: 'normal' }));
+        localStorage.setItem(SESSION_KEY, JSON.stringify({ username: user, name: (user || '').toUpperCase(), role: 'normal' }));
         err.classList.add('hidden');
         logAuditEvent('USER_LOGIN', { username: user });
         showApp();
@@ -1372,7 +1466,7 @@ async function savePatient(event) {
   const record = {
     id:              editId || String(Date.now()),
     patientId:       document.getElementById('patientId').value.trim(),
-    fullName:        document.getElementById('fullName').value.trim(),
+    fullName:        document.getElementById('fullName').value.trim().toUpperCase(),
     dob:             document.getElementById('dob').value,
     age:             document.getElementById('age').value.trim(),
     sex:             document.getElementById('sex').value,
@@ -1506,6 +1600,7 @@ function clearFieldError(id) {
 }
 
 function attachLiveValidation() {
+  attachUppercaseNameListeners();
   const formFields = ['patientId','fullName','dob','age','phone','daysSinceInjury','insuranceNo','insuranceTypeText','woundCauseText','notes'];
   formFields.forEach(id => {
     const el = document.getElementById(id);
@@ -2026,7 +2121,7 @@ function initShiftReport() {
 }
 
 function renderReport() {
-  const nurseName = document.getElementById('nurseName')?.value.trim() || '—';
+  const nurseName = (document.getElementById('nurseName')?.value.trim() || '—').toUpperCase();
   const shiftType = document.getElementById('shiftType')?.value || 'Day';
   const today     = isoDate();
 
@@ -2460,7 +2555,7 @@ function closeEditUserModal() {
 
 async function saveUserEdit() {
   const username = document.getElementById('editUserUsernameOrig').value;
-  const name = document.getElementById('editUserName').value.trim();
+  const name = document.getElementById('editUserName').value.trim().toUpperCase();
   const pass = document.getElementById('editUserPass').value;
   const role = document.getElementById('editUserRole').value;
 

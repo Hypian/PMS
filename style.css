@@ -46,6 +46,15 @@ body {
 /* ═══════ UTILITIES ═══════ */
 .hidden { display: none !important; }
 
+/* ── Uppercase Inputs ── */
+#fullName,
+#signupFullName,
+#editUserName,
+#nurseName,
+.uppercase-input {
+  text-transform: uppercase;
+}
+
 /* ── Role-based visibility ── */
 body.role-normal .admin-only { display: none !important; }
 
