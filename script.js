@@ -1931,6 +1931,9 @@ function renderRecords() {
     return true;
   });
 
+  // Track last filtered set for Excel CSV export
+  lastFilteredRecords = filtered;
+
   // Update count
   const countEl = document.getElementById('recordCount');
   if (countEl) countEl.textContent = `${filtered.length} record${filtered.length !== 1 ? 's' : ''}`;
@@ -2082,7 +2085,13 @@ function viewPatient(id) {
       <div class="detail-item"><span class="detail-label">Time Seen</span><span class="detail-value">${escHtml(p.timeSeen)}</span></div>
       ${p.notes ? `<div class="detail-item full"><span class="detail-label">Notes</span><span class="detail-value">${escHtml(p.notes)}</span></div>` : ''}
     </div>
-    ${historyHtml}`;
+    ${historyHtml}
+    <div style="margin-top:20px; padding-top:16px; border-top:1px solid #e2e8f0; display:flex; justify-content:flex-end; gap:10px;">
+      <button type="button" class="btn" onclick="downloadSinglePatientExcel('${p.id}')" style="background:#10b981; color:white; border:none; font-weight:600; font-size:13px; display:inline-flex; align-items:center; gap:6px; padding:8px 14px; border-radius:6px; cursor:pointer;">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+        Download CSV / Excel
+      </button>
+    </div>`;
   document.getElementById('viewModal').classList.remove('hidden');
 }
 
@@ -2806,40 +2815,211 @@ function removeWoundCause(index) {
   renderCauseManagement();
 }
 
-// Inject any admin-added wound causes into the New Patient dropdown + Dashboard cause filter
-function injectCustomCauseOptions() {
-  const custom = getCustomCauses();
-  if (!custom.length) return;
+// ── Excel CSV Export with Authenticity DMC Logo ──
+let lastFilteredRecords = [];
 
-  const drop = document.getElementById('woundCauseSearch-drop');
-  if (drop) {
-    custom.forEach(c => {
-      const name = typeof c === 'string' ? c : c.name;
-      if (drop.querySelector(`[data-value="${CSS.escape(name)}"]`)) return;
-      const div = document.createElement('div');
-      div.className = 'nxt-drop-item';
-      div.dataset.value = name;
-      div.textContent = name;
-      div.onmousedown = (e) => {
-        e.preventDefault();
-        pickDropdown('woundCauseSearch','woundCause', name, name);
-      };
-      div.onclick = (e) => {
-        e.preventDefault();
-        pickDropdown('woundCauseSearch','woundCause', name, name);
-      };
-      drop.appendChild(div);
+// Global Authentic DMC Logo Constant
+const DMC_LOGO = "data:image/jpeg;base64,/9j/4RriRXhpZgAATU0AKgAAAAgABwESAAMAAAABAAEAAAEaAAUAAAABAAAAYgEbAAUAAAABAAAAagEoAAMAAAABAAIAAAExAAIAAAAgAAAAcgEyAAIAAAAUAAAAkodpAAQAAAABAAAAqAAAANQALcbAAAAnEAAtxsAAACcQQWRvYmUgUGhvdG9zaG9wIENTNiAoTWFjaW50b3NoKQAyMDE5OjAxOjA4IDEwOjAzOjQ1AAAAAAOgAQADAAAAAQABAACgAgAEAAAAAQAACWCgAwAEAAAAAQAAArkAAAAAAAAABgEDAAMAAAABAAYAAAEaAAUAAAABAAABIgEbAAUAAAABAAABKgEoAAMAAAABAAIAAAIBAAQAAAABAAABMgICAAQAAAABAAAZqAAAAAAAAABIAAAAAQAAAEgAAAAB/9j/4gxYSUNDX1BST0ZJTEUAAQEAAAxITGlubwIQAABtbnRyUkdCIFhZWiAHzgACAAkABgAxAABhY3NwTVNGVAAAAABJRUMgc1JHQgAAAAAAAAAAAAAAAAAA9tYAAQAAAADTLUhQICAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABFjcHJ0AAABUAAAADNkZXNjAAABhAAAAGx3dHB0AAAB8AAAABRia3B0AAACBAAAABRyWFlaAAACGAAAABRnWFlaAAACLAAAABRiWFlaAAACQAAAABRkbW5kAAACVAAAAHBkbWRkAAACxAAAAIh2dWVkAAADTAAAAIZ2aWV3AAAD1AAAACRsdW1pAAAD+AAAABRtZWFzAAAEDAAAACR0ZWNoAAAEMAAAAAxyVFJDAAAEPAAACAxnVFJDAAAEPAAACAxiVFJDAAAEPAAACAx0ZXh0AAAAAENvcHlyaWdodCAoYykgMTk5OCBIZXdsZXR0LVBhY2thcmQgQ29tcGFueQAAZGVzYwAAAAAAAAASc1JHQiBJRUM2MTk2Ni0yLjEAAAAAAAAAAAAAABJzUkdCIElFQzYxOTY2LTIuMQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWFlaIAAAAAAAAPNRAAEAAAABFsxYWVogAAAAAAAAAAAAAAAAAAAAAFhZWiAAAAAAAABvogAAOPUAAAOQWFlaIAAAAAAAAGKZAAC3hQAAGNpYWVogAAAAAAAAJKAAAA+EAAC2z2Rlc2MAAAAAAAAAFklFQyBodHRwOi8vd3d3LmllYy5jaAAAAAAAAAAAAAAAFklFQyBodHRwOi8vd3d3LmllYy5jaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABkZXNjAAAAAAAAAC5JRUMgNjE5NjYtMi4xIERlZmF1bHQgUkdCIGNvbG91ciBzcGFjZSAtIHNSR0IAAAAAAAAAAAAAAC5JRUMgNjE5NjYtMi4xIERlZmF1bHQgUkdCIGNvbG91ciBzcGFjZSAtIHNSR0IAAAAAAAAAAAAAAAAAAAAAAAAAAAAAZGVzYwAAAAAAAAAsUmVmZXJlbmNlIFZpZXdpbmcgQ29uZGl0aW9uIGluIElFQzYxOTY2LTIuMQAAAAAAAAAAAAAALFJlZWZlcmVuY2UgVmlld2luZyBDb25kaXRpb24gaW4gSUVDNjE5NjYtMi4xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAdmlldwAAAAAAE6T+ABRfLgAQzxQAA+3MAAQTCwADXJ4AAAABWFlaIAAAAAAATAlWAFAAAABXH+dtZWFzAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAACjwAAAAJzaWcgAAAAAENSVCBjdXJ2AAAAAAAABAAAAAAFAAoADwAUABkAHgAjACgALQAyADcAOwBAAEUASgBPAFQAWQBeAGMAaABtAHIAdwB8AIEAhgCLAJAAlQCaAJ8ApACpAK4AsgC3ALwAwQDGAMsA0ADVANsA4ADlAOsA8AD2APsBAQEHAQ0BEwEZAR8BJQErATIBOAE+AUUBTAFSAVkBYAFnAW4BdQF8AYMBiwGSAZoBoQGpAbEBuQHBAckB0QHZAeEB6QHyAfoCAwIMAhQCHQImAi8COAJBAksCVAJdAmcCcQJ6AoQCjgKYAqICrAK2AsECywLVAuAC6wL1AwADCwMWAyEDLQM4A0MDTwNaA2YDcgN+A4oDlgOiA64DugPHA9MD4APsA/kEBgQTBCAELQQ7BEgEVQRjBHEEfgSMBJoEqAS2BMQE0wThBPAE/gUNBRwFKwU6BUkFWAVnBXcFhgWWBaYFtQXFBdUF5QX2BgYGFgYnBjcGSAZZBmoGewaMBp0GrwbABtEG4wb1BwcHGQcrBz0HTwdhB3QHhgeZB6wHvwfSB+UH+AgLCB8IMghGCFoIbgiCCJYIqgi+CNII5wj7CRAJJQk6CU8JZAl5CY8JpAm6Cc8J5Qn7ChEKJwo9ClQKagqBCpgQqYCq4KxQrcCvMLCwsiCzkLUQtpC4ALmAuwC8gL4Qv5DBIMKgxDDFwMdQyODKcMwAzZDPMNDQ0mDUANWg10DY4NqQ3DDd4N+A4TDi4OSQ5kDn8Omw62DtIO7g8JDyUPQQ9eD3oPlg+zD88P7BAJECYQQxBhEH4QmxC5ENcQ9RETETERTxFtEYwRqhHJEegSBxImEkUSZBKEEqMSwxLjEwMTIxNDE2MTgxOkE8UT5RQGFCcUSRRqFIsUrRTOFPAVEhU0FVYVeBWbFb0V4BYDFiYWSRZsFo8WshbWFvoXHRdBF2UXiReuF9IX9xgbGEAYZRiKGK8Y1Rj6GSAZRRlrGZEZtxndGgQaKhpRGncanhrFGuwbFBs7G2MbihuyG9ocAhwqHFIcexyjHMwc9R0eHUcdcB2ZHcMd7B4WHkAeah6UHr4e6R8THz4faR+UH78f6iAVIEEgbCCYIMQg8CEcIUghdSGhIc4h+yInIlUigiKvIt0jCiM4I2YjlCPCI/AkHyRNJHwkqyTaJQklOCVoJZclxyX3JicmVyaHJrcm6CcYJ0kneierJ9woDSg/KHEooijUKQYpOClrKZ0p0CoCKjUqaCqbKs8rAis2K2krnSvRLAUsOSxuLKIs1y0MLUEtdi2rLeEuFi5MLoIuty7uLyQvWi+RL8cv/jA1MGwwpDDbMRIxSjGCMbox8jIqMmMymzLUMw0zRjN/M7gz8TQrNGU0njTYNRM1TTWHNcI1/TY3NnI2rjbpNyQ3YDecN9c4FDhQOIw4yDkFOUI5fzm8Ofk6Njp0OrI67zstO2s7qjvoPCc8ZTykPOM9Ij1hPaE94D4gPmA+oD7gPyE/YT+iP+JAI0BkQKZA50EpQWpBrEHuQjBCckK1QvdDOkN9Q8BEA0RHRIpEzkUSRVVFmkXeRiJGZ0arRvBHNUd7R8BIBUhLSJFI10kdSWNJqUnwSjdKfUrESwxLU0uaS+JMKkxyTLpNAk1KTZNN3E4lTm5Ot08AT0lPk0/dUCdQcVC7UQZRUFGbUeZSMVJ8UsdTE1NfU6pT9lRCVI9U21UoVXVVwlYPVlxWqVb3V0RXklfgWC9YfVjLWRpZaVm4WgdaVlqmWvVbRVuVW+VcNVyGXNZdJ114XcleGl5sXr1fD19hX7NgBWBXYKpg/GFPYaJh9WJJYpxi8GNDY5dj62RAZJRk6WU9ZZJl52Y9ZpJm6Gc9Z5Nn6Wg/aJZo7GlDaZpp8WpIap9q92tPa6dr/2xXbK9tCG1gbbluEm5rbsRvHm94b9FwK3CGcOBxOnGVcfByS3KmcwFzXXO4dBR0cHTMdSh1hXXhdj52m3b4d1Z3s3gReG54zHkqeYl553pGeqV7BHtje8J8IXyBfOF9QX2hfgF+Yn7CfyN/hH/lgEeAqIEKgWuBzYIwgpKC9INXg7qEHYSAhOOFR4Wrhg6GcobXhzuHn4gEiGmIzokziZmJ/opkisqLMIuWi/yMY4zKjTGNmI3/jmaOzo82j56QBpBukNaRP5GokhGSepLjk02TtpQglIqU9JVflcmWNJaflwqXdZfgmEyYuJkkmZCZ/JpomtWbQpuvnByciZz3nWSd0p5Anq6fHZ+Ln/qgaaDYoUehtqImopajBqN2o+akVqTHpTilqaYapoum/adup+CoUqjEqTepqaocqo+rAqt1q+msXKzQrUStuK4trqGvFq+LsACwdbDqsWCx1rJLssKzOLOutCW0nLUTtYq2AbZ5tvC3aLfguFm40blKucK6O7q1uy67p7whvJu9Fb2Pvgq+hL7/v3q/9cBwwOzBZ8Hjwl/C28NYw9TEUcTOxUvFyMZGxsPHQce/yD3IvMk6ybnKOMq3yzbLtsw1zLXNNc21zjbOts83z7jQOdC60TzRvtI/0sHTRNPG1EnUy9VO1dHWVdbY11zX4Nhk2OjZbNnx2nba+9uA3AXcit0Q3ZbeHN6i3ynfr+A24L3hROHM4lPi2+Nj4+vkc+T85YTmDeaW5x/nqegy6LzpRunQ6lvq5etw6/vshu0R7ZzuKO6070DvzPBY8OXxcvH/8ozzGfOn9DT0wvVQ9d72bfb794r4Gfio+Tj5x/pX+uf7d/wH/Jj9Kf26/kv+3P9t////7QAMQWRvYmVfQ00AAf/uAA5BZG9iZQBkgAAAAAH/2wCEAAwICAgJCAwJCQwRCwoLERUPDAwPFRgTExUTExgRDAwMDAwMEQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwBDQsLDQ4NEA4OEBQODg4UFA4ODg4UEQwMDAwMEREMDAwMDAwRDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDP/AABEIAC4AoAMBIgACEQEDEQH/3QAEAAr/xAE/AAABBQEBAQEBAQAAAAAAAAADAAECBAUGBwgJCgsBAAEFAQEBAQEBAAAAAAAAAAEAAgMEBQYHCAkKCxAAAQQBAwIEAgUHBggFAwwzAQACEQMEIRIxBUFRYRMicYEyBhSRobFCIyQVUsFiMzRygtFDByWSU/Dh8WNzNRaisoMmRJNUZEXCo3Q2F9JV4mXys4TD03Xj80YnlKSFtJXE1OT0pbXF1eX1VmZ2hpamtsbW5vY3R1dnd4eXp7fH1+f3EQACAgECBAQDBAUGBwcGBTUBAAIRAyExEgRBUWFxIhMFMoGRFKGxQiPBUtHwMyRi4XKCkkNTFWNzNPElBhaisoMHJjXC0kSTVKMXZEVVNnRl4vKzhMPTdePzRpSkhbSVxNTk9KW1xdXl9VZmdoaWprbG1ub2JzdHV2d3h5ent8f/2gAMAwEDOFEAAfAPVUznNa0ucQGgSSdAAE65H61dRLrbWWNFmLhvrprxnfzd2U9v2ouy4c11uJhY/pP+z/AOHyLf0qZkmIRss3LYDnyCANdSf+a7zPrD0J9vos6hjOsJgAWs1J/Nb7vc5WMzqGDgMFmbkV47XaNNrg2SOzN30l5wOtdXGn2pxYRs9EtYai0jZ6f2X0/Q2f9bVvPzerYZqLcQ9Jc+vYXj3Pftgvqx7bjbZiYVft9HBx/TrpVcc2KJo6eDoy+EgTiOMeq9OLfh/wIS/xceV7rC6p03PB+xZVWQW6uFbw4j+s0e5qtLzXEz8jKy6a8q0/aHOazF6gABfRaTtpcbWhv2nFe9/pZWNkep+iXe9Jz353Tasq1npXEObfX+7ZW51N7B/VtrepcOYZPNq87yJ5eiDcSa71fy+r08Xy/utsPY5zmtcC5sbgDqJ43KS8/APrFmDr1ma0C05gGOK2ja1xnbiuI/R7vTudt9Sz9L6FlitvrP037AxWdVwcm+vq1nZqU1uTYLXfpA8hgsfW4mn2W7P0fp+j6fs9P+aAHMCUJSiLEN/7vdVP4eYZceOcRE5QODS/1n6UJfu+p6pJc90z600Hobs/qTgLcd3pXCsSXuP80WVt+i61h/sfpPzFp9N6tR1H1BXXZU+oVuey0AEC1vq1fQdYz3V/mb/AFGf4RSRywlVH5hYDWyctmx8fFE1A8Mpfo/y9UG8kkknsKkkkklKSSUG21Pe+tr2ufXAsaCCWyNzd7fzdzUlUzSSSSUpJJJJT//Q9VXC/WnFcyzLOs15Tckjt6ORTVitt/sZeG+n+3Wu6VPqPT25jWuEC6sOa3cJY9lg23417fz6L2t9/wD1u3/BqPNj44ENnkuYGDKJHY6F43oP1bx+q4bsq3JfQ5lpYGNDYIbsfPvG785dP17oVHWDj+tkOx/Q37doad2/Z+/+7sXJdc+q1+ARlU1G3DkF0+59MH6Nh/wtDfzMj/t//SrZ+u+FfnZHTcfGpN9zvWhoGgH6GXvc721s/luVaAEcc4yx2Rw3qf1ly0dHKTl5jBkhzNRn7pjLhj/R+GHrjL/0N5tmD/lsYDHy2rJLDaYEV1P3W3u4a3ZTW6xd50EOHSvtBaR9qsvymsPOy+2zJpB/61YxZvSfqm3Fr9K4h3qADLeNPUaPd9ipH+Dwt39I/wAJm/4T9B+jXSqTl8JhZOl9Gv8AEebhlEccDxiNerbi4f8Av3zHos5fXMJ7jrbkNtJPi2cj/vi7b63R/A3cufCsfM2VwuR+ptBt65jGJFFb7HaaD2+i3d+77rFv/XLM9aqvo+MHWZVz22WMa0/zbZe33fnuda1nsYosOnL5Cd5XEeNxbXODi5/l4x2xiM5f1IxnxS/5sXI+qVGPlX5+NmNa/Cfjtfe1+jQWP3VvL/bs2fpPemz+l4OD0HG6jssb1HLtD8az1Hh1THE306bvp04jGV7v5z1vz10f1W6I/puA85TR9pyyHXM5DWgba6Hfmu27n+p/LsVP694tr8HGyWCasaw+qAPote3a2w/yGOG3+2j7Jjgsi5AHprHil/3K0c2J89wQmRjlONkS9M/bhw8P9b3Z+n+u3/qrl25HRGZGTa+14dYH2WkfmuI0iPY1c39uyPrJ1Kw35L8TpVDXXuLXbBXUzSt7vzPtF3099u/0f0npK70PK+2fV+ro3Tnxl2m1uVaBIorc+xzrXn6PqXVn08avd+f6n+AtVP6r1YNHVcrF6rtqsx2te2q122sOrLt7n1OPpW+lvZbj2P/AJv+epSMjIYY36SPUekpV8pKoY44p85k4ayRkfbiI+uGIz4fchD+t+i7fTurZuF9VR1HqYdZcxp9EP8Aa+xrnbMT1f5dm5nu/c/SPVT6u5PU87Iy+tZmW6vDplrqGgbDsaLHBrXb/Sqpb+5+kss3/pP9JL6wuzuuYT/2bSbMHEc2wWQd+Q4aH7Ez/CY9DH7/AFf+1Vn9F/4TP6XfnZH1fs6P02l7sh/rOy7Htc1jKyT+hY9zdrsnJZ+irZ+Z+k3oykROMbkYwjcf9ZMf9JbDFE4ck+GEMmXJWT5f6Lhn6/0v5v8Al/lHf+qnVs3q2Jk5OVtAF5bUxojYzZXYK3fv7fU+muew/rE3E69ndRtc5+NfXZAOhcKvdh6D857Wvrr/AOPT/VrNDem5fTsaz/KGZcK66YIdU1zW1W5b/wCTj1te9/8Awtfo/wCGYs5nSrB1urptldhqdkmlpIMvpqfte4fyfs4bv/cTJZJmGIjUg6n+szY+Wwxzc0JgRhKNRgPT+qiOOco/y/QdLD691HpPWcgdayH2M2F19bZexljmMyam0sP801u/7P8Ao/8Arn+lVjpHWOs0/WX7F1S7f9p0spH0K3urGVS2n27m+m39A9Vet4FuR9cfQ9J72ZFmPY6Gkj0gK67nz9H02+k/erPVmU4P12xszLeKca8tt9Z52sBbW/HILz7fa5tH/bqQMwdzwwyiOp/RlvxKMcM4j0R9zNypnUYj+cxxjwe3H/zD/w4==";
+
+function generateExcelSpreadsheet({ title, subtitle, patients, filename }) {
+  const exportDate = new Date().toLocaleDateString('en-GB', { day:'2-digit', month:'short', year:'numeric' });
+  const exportTime = new Date().toLocaleTimeString('en-GB', { hour:'2-digit', minute:'2-digit' });
+  const list = patients || [];
+
+  // Summary Metrics
+  const totalCount = list.length;
+  const maleCount  = list.filter(p => (p.sex || '').toLowerCase() === 'male').length;
+  const femaleCount = list.filter(p => (p.sex || '').toLowerCase() === 'female').length;
+  const dayShiftCount = list.filter(p => (p.shift || '').toLowerCase() === 'day').length;
+  const nightShiftCount = list.filter(p => (p.shift || '').toLowerCase() === 'night').length;
+
+  let html = `
+    <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns:v="urn:schemas-microsoft-com:vml" xmlns="http://www.w3.org/TR/REC-html40">
+    <head>
+      <meta charset="utf-8">
+      <!--[if gte mso 9]>
+      <xml>
+        <x:ExcelWorkbook>
+          <x:ExcelWorksheets>
+            <x:ExcelWorksheet>
+              <x:Name>Patient Summary Report</x:Name>
+              <x:WorksheetOptions>
+                <x:DisplayGridlines/>
+                <x:FitToPage/>
+              </x:WorksheetOptions>
+            </x:ExcelWorksheet>
+          </x:ExcelWorksheets>
+        </x:ExcelWorkbook>
+      </xml>
+      <![endif]-->
+      <style>
+        body { font-family: 'Segoe UI', Calibri, Arial, sans-serif; font-size: 11pt; color: #1e293b; margin: 0; padding: 15px; }
+        .brand-table { width: 100%; border-collapse: collapse; margin-bottom: 14px; border-bottom: 2.5px solid #047857; }
+        .logo-cell { width: 44px; vertical-align: middle; padding-right: 10px; padding-bottom: 6px; }
+        .title-cell { vertical-align: middle; padding-bottom: 6px; }
+        .title-main { font-size: 15pt; font-weight: bold; color: #1e3a8a; font-family: 'Segoe UI', sans-serif; vertical-align: middle; }
+        .title-sub { font-size: 11.5pt; font-weight: 600; color: #047857; font-family: 'Segoe UI', sans-serif; margin-left: 10px; vertical-align: middle; }
+        .title-meta { font-size: 8.5pt; color: #64748b; font-family: 'Segoe UI', sans-serif; margin-top: 2px; }
+        
+        .kpi-table { width: 100%; border-collapse: collapse; margin-bottom: 18px; }
+        .kpi-card { background: #f1f5f9; border: 1px solid #cbd5e1; padding: 8px; text-align: center; border-radius: 6px; }
+        .kpi-val { font-size: 13pt; font-weight: bold; color: #0f172a; }
+        .kpi-lbl { font-size: 8pt; color: #475569; text-transform: uppercase; font-weight: 600; margin-top: 1px; }
+
+        .data-table { border-collapse: collapse; width: 100%; margin-top: 10px; table-layout: fixed; }
+        .data-table th { background-color: #047857; color: #ffffff; font-weight: bold; border: 1px solid #065f46; padding: 9px 8px; text-align: left; font-size: 9.5pt; }
+        .data-table td { border: 1px solid #cbd5e1; padding: 7px 9px; font-size: 9pt; vertical-align: top; word-wrap: break-word; white-space: normal; }
+        .even-row { background-color: #f8fafc; }
+        .patient-id { font-family: 'Courier New', monospace; font-weight: bold; color: #2563eb; }
+        .badge-tag { font-weight: 600; font-size: 8.5pt; color: #047857; }
+        .notes-col { font-size: 8.5pt; color: #334155; }
+      </style>
+    </head>
+    <body>
+      <table class="brand-table">
+        <tr>
+          <td class="logo-cell">
+            <!--[if gte mso 9]>
+            <v:shape id="dmc_logo_excel" style="width:30pt;height:30pt;" coordsize="21600,21600" o:spt="75" path="m@4@5l@4@11@9@11@9@5xe" filled="f" stroked="f">
+              <v:imagedata src="${DMC_LOGO}" o:title="DMC Logo"/>
+            </v:shape>
+            <![endif]-->
+            <![if !mso]>
+            <img src="${DMC_LOGO}" width="36" height="36" style="width:36px; height:36px; display:inline-block; vertical-align:middle;" alt="DMC Logo" />
+            <![endif]>
+          </td>
+          <td class="title-cell">
+            <span class="title-main">Dream Medical Center (DMC)</span>
+            <span class="title-sub">&mdash; ${escHtmlPrint(title || 'Patient Records Export')}</span>
+            <div class="title-meta">${escHtmlPrint(subtitle || 'Official Clinical Registry')} | Generated: ${exportDate} at ${exportTime}</div>
+          </td>
+        </tr>
+      </table>
+
+      <!-- Summary KPI Block -->
+      <table class="kpi-table">
+        <tr>
+          <td class="kpi-card"><div class="kpi-val">${totalCount}</div><div class="kpi-lbl">Total Patients</div></td>
+          <td style="width:10px;"></td>
+          <td class="kpi-card"><div class="kpi-val">${maleCount}</div><div class="kpi-lbl">Male</div></td>
+          <td style="width:10px;"></td>
+          <td class="kpi-card"><div class="kpi-val">${femaleCount}</div><div class="kpi-lbl">Female</div></td>
+          <td style="width:10px;"></td>
+          <td class="kpi-card"><div class="kpi-val">${dayShiftCount}</div><div class="kpi-lbl">Day Shift</div></td>
+          <td style="width:10px;"></td>
+          <td class="kpi-card"><div class="kpi-val">${nightShiftCount}</div><div class="kpi-lbl">Night Shift</div></td>
+        </tr>
+      </table>
+
+      <!-- Premium Structured Table -->
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th style="width:35px; text-align:center;">#</th>
+            <th style="width:120px;">Patient ID</th>
+            <th style="width:180px;">Full Name</th>
+            <th style="width:120px;">DOB &amp; Age</th>
+            <th style="width:65px; text-align:center;">Sex</th>
+            <th style="width:110px;">Phone</th>
+            <th style="width:170px;">Insurance &amp; Policy No.</th>
+            <th style="width:160px;">Diagnosis &amp; Status</th>
+            <th style="width:150px;">Visit Date &amp; Shift</th>
+            <th style="width:230px;">Clinical Notes &amp; GP</th>
+          </tr>
+        </thead>
+        <tbody>
+  `;
+
+  if (list.length === 0) {
+    html += `<tr><td colspan="10" style="text-align:center; padding:20px; color:#64748b;">No patient records match the selected view filters.</td></tr>`;
+  } else {
+    list.forEach((p, idx) => {
+      const formattedDobStr = formatDob(p.dob);
+      const dobAgeStr = formattedDobStr !== '—' ? `${formattedDobStr} (${p.age || '?'}y)` : `${p.age || '?'} yrs`;
+      const insDetailsStr = p.insuranceType ? `${p.insuranceType}${p.insuranceNo ? ` (#${p.insuranceNo})` : ''}` : 'Private / Self-Pay';
+      const diagStatusStr = p.woundCause ? `${p.woundCause}${p.woundStatus ? ` [${p.woundStatus}]` : ''}` : (p.woundStatus || '—');
+      const visitStr = `${p.dateISO || p.date || '—'} ${p.timeSeen || ''} (${p.shift || 'Day'})`;
+      const notesGpStr = `${p.gpConsultation && p.gpConsultation !== '—' ? `GP Consult: ${p.gpConsultation}` : ''}${p.notes ? `${p.gpConsultation ? ' | ' : ''}Notes: ${p.notes}` : (p.gpConsultation ? '' : '—')}`;
+
+      html += `
+        <tr class="${idx % 2 === 1 ? 'even-row' : ''}">
+          <td style="text-align:center; color:#64748b;">${idx + 1}</td>
+          <td class="patient-id">${escHtmlPrint(p.patientId)}</td>
+          <td><strong>${escHtmlPrint(p.fullName)}</strong></td>
+          <td>${escHtmlPrint(dobAgeStr)}</td>
+          <td style="text-align:center;">${escHtmlPrint(p.sex)}</td>
+          <td>${escHtmlPrint(p.phone || '—')}</td>
+          <td>${escHtmlPrint(insDetailsStr)}</td>
+          <td><span class="badge-tag">${escHtmlPrint(diagStatusStr)}</span></td>
+          <td>${escHtmlPrint(visitStr)}</td>
+          <td class="notes-col">${escHtmlPrint(notesGpStr)}</td>
+        </tr>
+      `;
     });
   }
 
-  const sel = document.getElementById('calFilterCause');
-  if (sel) {
-    custom.forEach(c => {
-      const name = typeof c === 'string' ? c : c.name;
-      if ([...sel.options].some(o => o.value === name)) return;
-      const opt = document.createElement('option');
-      opt.value = name; opt.textContent = name;
-      sel.appendChild(opt);
-    });
-  }
+  html += `
+        </tbody>
+      </table>
+    </body>
+    </html>
+  `;
+
+  const blob = new Blob(['\ufeff' + html], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${filename || 'OrionCare_Patient_Export'}.xls`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function downloadCalExcel() {
+  const data = getCalReportData();
+  if (!data) return;
+  const { pts, monthLabel, title } = data;
+  generateExcelSpreadsheet({
+    title: `Dashboard Calendar Export (${monthLabel})`,
+    subtitle: title,
+    patients: pts,
+    filename: `OrionCare_Calendar_Export_${monthLabel.replace(/\s+/g,'_')}`
+  });
+}
+
+function downloadRecordsExcel() {
+  const records = lastFilteredRecords.length ? lastFilteredRecords : (getPatients() || []);
+  generateExcelSpreadsheet({
+    title: 'Patient Records Registry',
+    subtitle: `Total Exported Records: ${records.length}`,
+    patients: records,
+    filename: `OrionCare_Records_Export_${new Date().toISOString().slice(0,10)}`
+  });
+}
+
+function exportReportExcel() {
+  const nurseName = (document.getElementById('nurseName')?.value.trim() || 'Nurse').toUpperCase();
+  const shiftType = document.getElementById('shiftType')?.value || 'Day';
+  const today = isoDate();
+  const all = getPatients() || [];
+  const shiftPatients = all.filter(p => p.dateISO === today && p.shift === shiftType);
+
+  generateExcelSpreadsheet({
+    title: `Shift Report — ${shiftType} Shift`,
+    subtitle: `Nurse: ${nurseName} | Date: ${todayStr()}`,
+    patients: shiftPatients.length ? shiftPatients : all.filter(p => p.dateISO === today),
+    filename: `OrionCare_Shift_Report_${shiftType}_${today}`
+  });
+}
+
+function downloadSinglePatientExcel(id) {
+  const p = findPatientRecord(id);
+  if (!p) return;
+  generateExcelSpreadsheet({
+    title: `Individual Patient Medical Record`,
+    subtitle: `Patient: ${p.fullName} (${p.patientId})`,
+    patients: [p],
+    filename: `OrionCare_Patient_${p.patientId}_${(p.fullName||'').replace(/\s+/g,'_')}`
+  });
 }
