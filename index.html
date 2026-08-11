@@ -495,17 +495,17 @@
                     <svg class="nxt-input-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
                   </div>
                   <div class="nxt-dropdown hidden" id="insuranceTypeSearch-drop">
-                    <div class="nxt-drop-item" data-value="" onclick="pickDropdown('insuranceTypeSearch','insuranceType','','— None —')">— None —</div>
-                    <div class="nxt-drop-item" data-value="RSSB / RAMA" onclick="pickDropdown('insuranceTypeSearch','insuranceType','RSSB / RAMA','RSSB / RAMA')">RSSB / RAMA</div>
-                    <div class="nxt-drop-item" data-value="MMI" onclick="pickDropdown('insuranceTypeSearch','insuranceType','MMI','MMI')">MMI</div>
-                    <div class="nxt-drop-item" data-value="Radiant" onclick="pickDropdown('insuranceTypeSearch','insuranceType','Radiant','Radiant')">Radiant</div>
-                    <div class="nxt-drop-item" data-value="CORAR" onclick="pickDropdown('insuranceTypeSearch','insuranceType','CORAR','CORAR')">CORAR</div>
-                    <div class="nxt-drop-item" data-value="Britam" onclick="pickDropdown('insuranceTypeSearch','insuranceType','Britam','Britam')">Britam</div>
-                    <div class="nxt-drop-item" data-value="UAP" onclick="pickDropdown('insuranceTypeSearch','insuranceType','UAP','UAP')">UAP</div>
-                    <div class="nxt-drop-item" data-value="Soras" onclick="pickDropdown('insuranceTypeSearch','insuranceType','Soras','Soras')">Soras</div>
-                    <div class="nxt-drop-item" data-value="Mutuelle de Sante" onclick="pickDropdown('insuranceTypeSearch','insuranceType','Mutuelle de Sante','Mutuelle de Santé')">Mutuelle de Santé</div>
-                    <div class="nxt-drop-item" data-value="Private / Self-Pay" onclick="pickDropdown('insuranceTypeSearch','insuranceType','Private / Self-Pay','Private / Self-Pay')">Private / Self-Pay</div>
-                    <div class="nxt-drop-item" data-value="Other" onclick="pickDropdown('insuranceTypeSearch','insuranceType','Other','Other')">Other</div>
+                    <div class="nxt-drop-item" data-value="" onmousedown="event.preventDefault(); pickDropdown('insuranceTypeSearch','insuranceType','','— None —')" onclick="pickDropdown('insuranceTypeSearch','insuranceType','','— None —')">— None —</div>
+                    <div class="nxt-drop-item" data-value="RSSB / RAMA" onmousedown="event.preventDefault(); pickDropdown('insuranceTypeSearch','insuranceType','RSSB / RAMA','RSSB / RAMA')" onclick="pickDropdown('insuranceTypeSearch','insuranceType','RSSB / RAMA','RSSB / RAMA')">RSSB / RAMA</div>
+                    <div class="nxt-drop-item" data-value="MMI" onmousedown="event.preventDefault(); pickDropdown('insuranceTypeSearch','insuranceType','MMI','MMI')" onclick="pickDropdown('insuranceTypeSearch','insuranceType','MMI','MMI')">MMI</div>
+                    <div class="nxt-drop-item" data-value="Radiant" onmousedown="event.preventDefault(); pickDropdown('insuranceTypeSearch','insuranceType','Radiant','Radiant')" onclick="pickDropdown('insuranceTypeSearch','insuranceType','Radiant','Radiant')">Radiant</div>
+                    <div class="nxt-drop-item" data-value="CORAR" onmousedown="event.preventDefault(); pickDropdown('insuranceTypeSearch','insuranceType','CORAR','CORAR')" onclick="pickDropdown('insuranceTypeSearch','insuranceType','CORAR','CORAR')">CORAR</div>
+                    <div class="nxt-drop-item" data-value="Britam" onmousedown="event.preventDefault(); pickDropdown('insuranceTypeSearch','insuranceType','Britam','Britam')" onclick="pickDropdown('insuranceTypeSearch','insuranceType','Britam','Britam')">Britam</div>
+                    <div class="nxt-drop-item" data-value="UAP" onmousedown="event.preventDefault(); pickDropdown('insuranceTypeSearch','insuranceType','UAP','UAP')" onclick="pickDropdown('insuranceTypeSearch','insuranceType','UAP','UAP')">UAP</div>
+                    <div class="nxt-drop-item" data-value="Soras" onmousedown="event.preventDefault(); pickDropdown('insuranceTypeSearch','insuranceType','Soras','Soras')" onclick="pickDropdown('insuranceTypeSearch','insuranceType','Soras','Soras')">Soras</div>
+                    <div class="nxt-drop-item" data-value="Mutuelle de Sante" onmousedown="event.preventDefault(); pickDropdown('insuranceTypeSearch','insuranceType','Mutuelle de Sante','Mutuelle de Santé')" onclick="pickDropdown('insuranceTypeSearch','insuranceType','Mutuelle de Sante','Mutuelle de Santé')">Mutuelle de Santé</div>
+                    <div class="nxt-drop-item" data-value="Private / Self-Pay" onmousedown="event.preventDefault(); pickDropdown('insuranceTypeSearch','insuranceType','Private / Self-Pay','Private / Self-Pay')" onclick="pickDropdown('insuranceTypeSearch','insuranceType','Private / Self-Pay','Private / Self-Pay')">Private / Self-Pay</div>
+                    <div class="nxt-drop-item" data-value="Other" onmousedown="event.preventDefault(); pickDropdown('insuranceTypeSearch','insuranceType','Other','Other')" onclick="pickDropdown('insuranceTypeSearch','insuranceType','Other','Other')">Other</div>
                   </div>
                 </div>
                 <input type="hidden" id="insuranceType" />
@@ -552,18 +552,18 @@
                     <svg class="nxt-input-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
                   </div>
                   <div class="nxt-dropdown hidden" id="woundCauseSearch-drop">
-                    <div class="nxt-drop-item" data-value="Burn" onclick="pickDropdown('woundCauseSearch','woundCause','Burn','Burn')">🔥 Burn</div>
-                    <div class="nxt-drop-item" data-value="Traumatic Wound" onclick="pickDropdown('woundCauseSearch','woundCause','Traumatic Wound','Traumatic Wound')">⚡ Traumatic Wound</div>
-                    <div class="nxt-drop-item" data-value="Post-Operation Wound" onclick="pickDropdown('woundCauseSearch','woundCause','Post-Operation Wound','Post-Operation Wound')">🏥 Post-Operation Wound</div>
-                    <div class="nxt-drop-item" data-value="Fall" onclick="pickDropdown('woundCauseSearch','woundCause','Fall','Fall')">🤕 Fall</div>
-                    <div class="nxt-drop-item" data-value="Cast Removal" onclick="pickDropdown('woundCauseSearch','woundCause','Cast Removal','Cast Removal')">🦴 Cast Removal</div>
-                    <div class="nxt-drop-item" data-value="Post-Fall" onclick="pickDropdown('woundCauseSearch','woundCause','Post-Fall','Post-Fall')">🩹 Post-Fall</div>
-                    <div class="nxt-drop-item" data-value="Post-Burn" onclick="pickDropdown('woundCauseSearch','woundCause','Post-Burn','Post-Burn')">🔆 Post-Burn</div>
-                    <div class="nxt-drop-item" data-value="Physical Assault" onclick="pickDropdown('woundCauseSearch','woundCause','Physical Assault','Physical Assault')">⚠️ Physical Assault</div>
-                    <div class="nxt-drop-item" data-value="Cyst Removal" onclick="pickDropdown('woundCauseSearch','woundCause','Cyst Removal','Cyst Removal')">🔬 Cyst Removal</div>
-                    <div class="nxt-drop-item" data-value="Multiple Wounds" onclick="pickDropdown('woundCauseSearch','woundCause','Multiple Wounds','Multiple Wounds')">🩻 Multiple Wounds</div>
-                    <div class="nxt-drop-item" data-value="Follow-up" onclick="pickDropdown('woundCauseSearch','woundCause','Follow-up','Follow-up')">📋 Follow-up</div>
-                    <div class="nxt-drop-item" data-value="Other" onclick="pickDropdown('woundCauseSearch','woundCause','Other','Other')">📌 Other</div>
+                    <div class="nxt-drop-item" data-value="Burn" onmousedown="event.preventDefault(); pickDropdown('woundCauseSearch','woundCause','Burn','Burn')" onclick="pickDropdown('woundCauseSearch','woundCause','Burn','Burn')">🔥 Burn</div>
+                    <div class="nxt-drop-item" data-value="Traumatic Wound" onmousedown="event.preventDefault(); pickDropdown('woundCauseSearch','woundCause','Traumatic Wound','Traumatic Wound')" onclick="pickDropdown('woundCauseSearch','woundCause','Traumatic Wound','Traumatic Wound')">⚡ Traumatic Wound</div>
+                    <div class="nxt-drop-item" data-value="Post-Operation Wound" onmousedown="event.preventDefault(); pickDropdown('woundCauseSearch','woundCause','Post-Operation Wound','Post-Operation Wound')" onclick="pickDropdown('woundCauseSearch','woundCause','Post-Operation Wound','Post-Operation Wound')">🏥 Post-Operation Wound</div>
+                    <div class="nxt-drop-item" data-value="Fall" onmousedown="event.preventDefault(); pickDropdown('woundCauseSearch','woundCause','Fall','Fall')" onclick="pickDropdown('woundCauseSearch','woundCause','Fall','Fall')">🤕 Fall</div>
+                    <div class="nxt-drop-item" data-value="Cast Removal" onmousedown="event.preventDefault(); pickDropdown('woundCauseSearch','woundCause','Cast Removal','Cast Removal')" onclick="pickDropdown('woundCauseSearch','woundCause','Cast Removal','Cast Removal')">🦴 Cast Removal</div>
+                    <div class="nxt-drop-item" data-value="Post-Fall" onmousedown="event.preventDefault(); pickDropdown('woundCauseSearch','woundCause','Post-Fall','Post-Fall')" onclick="pickDropdown('woundCauseSearch','woundCause','Post-Fall','Post-Fall')">🩹 Post-Fall</div>
+                    <div class="nxt-drop-item" data-value="Post-Burn" onmousedown="event.preventDefault(); pickDropdown('woundCauseSearch','woundCause','Post-Burn','Post-Burn')" onclick="pickDropdown('woundCauseSearch','woundCause','Post-Burn','Post-Burn')">🔆 Post-Burn</div>
+                    <div class="nxt-drop-item" data-value="Physical Assault" onmousedown="event.preventDefault(); pickDropdown('woundCauseSearch','woundCause','Physical Assault','Physical Assault')" onclick="pickDropdown('woundCauseSearch','woundCause','Physical Assault','Physical Assault')">⚠️ Physical Assault</div>
+                    <div class="nxt-drop-item" data-value="Cyst Removal" onmousedown="event.preventDefault(); pickDropdown('woundCauseSearch','woundCause','Cyst Removal','Cyst Removal')" onclick="pickDropdown('woundCauseSearch','woundCause','Cyst Removal','Cyst Removal')">🔬 Cyst Removal</div>
+                    <div class="nxt-drop-item" data-value="Multiple Wounds" onmousedown="event.preventDefault(); pickDropdown('woundCauseSearch','woundCause','Multiple Wounds','Multiple Wounds')" onclick="pickDropdown('woundCauseSearch','woundCause','Multiple Wounds','Multiple Wounds')">🩻 Multiple Wounds</div>
+                    <div class="nxt-drop-item" data-value="Follow-up" onmousedown="event.preventDefault(); pickDropdown('woundCauseSearch','woundCause','Follow-up','Follow-up')" onclick="pickDropdown('woundCauseSearch','woundCause','Follow-up','Follow-up')">📋 Follow-up</div>
+                    <div class="nxt-drop-item" data-value="Other" onmousedown="event.preventDefault(); pickDropdown('woundCauseSearch','woundCause','Other','Other')" onclick="pickDropdown('woundCauseSearch','woundCause','Other','Other')">📌 Other</div>
                   </div>
                 </div>
                 <input type="hidden" id="woundCause" />

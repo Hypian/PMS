@@ -280,6 +280,34 @@ if (typeof firebase !== 'undefined') {
   }, err => {
     console.error("Firestore sync users error:", err);
   });
+
+  // Sync Custom Insurance
+  window.db.collection('settings').doc('custom_insurance').onSnapshot(doc => {
+    if (doc && doc.exists) {
+      const data = doc.data();
+      if (Array.isArray(data.list)) {
+        try { localStorage.setItem(INSURANCE_KEY, JSON.stringify(data.list)); } catch(e){}
+        injectCustomInsuranceOptions();
+        if (typeof renderInsuranceManagement === 'function') renderInsuranceManagement();
+      }
+    }
+  }, err => {
+    console.warn("Firestore sync insurance warning:", err);
+  });
+
+  // Sync Custom Causes
+  window.db.collection('settings').doc('custom_causes').onSnapshot(doc => {
+    if (doc && doc.exists) {
+      const data = doc.data();
+      if (Array.isArray(data.list)) {
+        try { localStorage.setItem(CAUSE_KEY, JSON.stringify(data.list)); } catch(e){}
+        injectCustomCauseOptions();
+        if (typeof renderCauseManagement === 'function') renderCauseManagement();
+      }
+    }
+  }, err => {
+    console.warn("Firestore sync causes warning:", err);
+  });
 }
 
 function getPatients() {
@@ -1952,7 +1980,7 @@ function renderRecords() {
   tbody.innerHTML = [...filtered].reverse().map(p => {
     const key = (p.patientId || p.fullName || '').trim().toLowerCase();
     const vCount = visitCounts[key] || 1;
-    const recurringBadge = vCount > 1 ? `<span class="nxt-recurring-tag" title="${vCount} visits recorded">Recurring (${vCount})</span>` : '';
+    const recurringBadge = vCount > 1 ? `<span class="nxt-recurring-tag" style="cursor:pointer;" title="${vCount} visits recorded — Click to start new visit" onclick="startNewVisitForPatient('${p.id}')">Recurring (${vCount})</span>` : '';
 
     return `
     <tr>
@@ -2199,15 +2227,18 @@ function closeDropdownDelay(searchId) {
     const drop = document.getElementById(searchId + '-drop');
     const textEl = document.getElementById(searchId.replace('Search','') + 'Text') ||
                    document.getElementById(searchId + 'Text');
-    const hidden = document.getElementById(
-      searchId === 'insuranceTypeSearch' ? 'insuranceType' :
-      searchId === 'woundCauseSearch' ? 'woundCause' : ''
-    );
+    const hiddenId = searchId === 'insuranceTypeSearch' ? 'insuranceType' :
+                     searchId === 'woundCauseSearch' ? 'woundCause' : '';
+    const hidden = document.getElementById(hiddenId);
     if (drop) drop.classList.add('hidden');
-    // Restore label if no new pick was made
-    if (textEl) {
-      if (!textEl.value && textEl.dataset.prevValue) {
+    // Restore label or save typed text if user entered text manually
+    if (textEl && hidden) {
+      if (textEl.value.trim()) {
+        hidden.value = textEl.value.trim();
+        clearFieldError(hiddenId);
+      } else if (textEl.dataset.prevValue) {
         textEl.value = textEl.dataset.prevValue;
+        hidden.value = textEl.dataset.prevValue;
       }
       textEl.placeholder = 'Search';
       delete textEl.dataset.prevValue;
@@ -2217,6 +2248,10 @@ function closeDropdownDelay(searchId) {
 function filterDropdown(searchId, hiddenId) {
   const textEl = document.getElementById(searchId.replace('Search','') + 'Text') ||
                  document.getElementById(searchId + 'Text');
+  const hidden = document.getElementById(hiddenId);
+  if (textEl && hidden && textEl.value.trim()) {
+    hidden.value = textEl.value.trim();
+  }
   const drop = document.getElementById(searchId + '-drop');
   if (!drop) return;
   const query = (textEl ? textEl.value : '').toLowerCase();
@@ -2304,7 +2339,7 @@ function filterReturningPatientDropdown() {
     drop.innerHTML = `<div class="nxt-drop-item" style="color: #64748b; font-style: italic; padding: 12px;">No matching returning patients found</div>`;
   } else {
     drop.innerHTML = filtered.slice(0, 15).map(p => `
-      <div class="nxt-drop-patient-item" onclick="selectReturningPatient('${escHtml(p.id)}')">
+      <div class="nxt-drop-patient-item" onmousedown="event.preventDefault(); selectReturningPatient('${escHtml(p.id || p.patientId)}')">
         <div class="nxt-drop-patient-name">
           <span>${escHtml(p.fullName || 'Unknown')}</span>
           <span class="nxt-drop-patient-id-tag">${escHtml(p.patientId || 'NO-ID')}</span>
@@ -2320,19 +2355,32 @@ function filterReturningPatientDropdown() {
   }
 }
 
+function startNewVisitForPatient(recordId) {
+  if (typeof showPage === 'function') showPage('newPatient');
+  if (typeof clearForm === 'function') clearForm();
+  selectReturningPatient(recordId);
+}
+
 function selectReturningPatient(recordId) {
   const patients = typeof getPatients === 'function' ? (getPatients() || []) : [];
-  const p = patients.find(pt => pt.id === recordId);
+  const p = patients.find(pt => pt.id === recordId || pt.patientId === recordId);
   if (!p) return;
 
   const flagEl = document.getElementById('isReturningPatient');
   if (flagEl) flagEl.value = 'true';
 
+  // Format DOB to DD/MM/YYYY if ISO format (YYYY-MM-DD)
+  let dobFormatted = p.dob || '';
+  if (dobFormatted && /^\d{4}-\d{2}-\d{2}$/.test(dobFormatted)) {
+    const parts = dobFormatted.split('-');
+    dobFormatted = `${parts[2]}/${parts[1]}/${parts[0]}`;
+  }
+
   // Auto-fill fields
   const fieldsToFill = [
     { id: 'patientId', val: p.patientId },
     { id: 'fullName', val: p.fullName },
-    { id: 'dob', val: p.dob },
+    { id: 'dob', val: dobFormatted },
     { id: 'age', val: p.age },
     { id: 'phone', val: p.phone },
     { id: 'insuranceNo', val: p.insuranceNo }
@@ -2350,9 +2398,15 @@ function selectReturningPatient(recordId) {
     }
   });
 
-  // Handle Sex Pill
-  if (p.sex && typeof selectPill === 'function') {
-    selectPill('sexPills', 'sex', p.sex);
+  // Handle Sex Pill with normalization
+  let normalizedSex = p.sex;
+  if (normalizedSex) {
+    const s = String(normalizedSex).trim().toLowerCase();
+    if (s === 'm' || s === 'male') normalizedSex = 'Male';
+    else if (s === 'f' || s === 'female') normalizedSex = 'Female';
+  }
+  if (normalizedSex && typeof selectPill === 'function') {
+    selectPill('sexPills', 'sex', normalizedSex);
     clearFieldError('sex');
   }
 
@@ -2395,7 +2449,7 @@ function selectReturningPatient(recordId) {
 
   // Smoothly scroll directly to Insurance Details section
   setTimeout(() => {
-    scrollToSection('insuranceTypeSearch');
+    if (typeof scrollToSection === 'function') scrollToSection('insuranceTypeSearch');
   }, 150);
 
   if (typeof saveDraftNow === 'function') saveDraftNow();
@@ -2582,7 +2636,10 @@ function getCustomInsurance() {
   catch { return []; }
 }
 function saveCustomInsurance(arr) {
-  localStorage.setItem(INSURANCE_KEY, JSON.stringify(arr));
+  try { localStorage.setItem(INSURANCE_KEY, JSON.stringify(arr)); } catch(e){}
+  if (typeof window.db !== 'undefined' && window.db.collection) {
+    window.db.collection('settings').doc('custom_insurance').set({ list: arr }).catch(err => console.warn("Firestore save insurance warning:", err));
+  }
 }
 
 // Inject any admin-added insurance types into every dropdown/select that lists them
@@ -2599,7 +2656,14 @@ function injectCustomInsuranceOptions() {
       div.className = 'nxt-drop-item';
       div.dataset.value = name;
       div.textContent = name;
-      div.onclick = () => pickDropdown('insuranceTypeSearch','insuranceType', name, name);
+      div.onmousedown = (e) => {
+        e.preventDefault();
+        pickDropdown('insuranceTypeSearch','insuranceType', name, name);
+      };
+      div.onclick = (e) => {
+        e.preventDefault();
+        pickDropdown('insuranceTypeSearch','insuranceType', name, name);
+      };
       drop.appendChild(div);
     });
   }
@@ -2672,7 +2736,10 @@ function getCustomCauses() {
   catch { return []; }
 }
 function saveCustomCauses(arr) {
-  localStorage.setItem(CAUSE_KEY, JSON.stringify(arr));
+  try { localStorage.setItem(CAUSE_KEY, JSON.stringify(arr)); } catch(e){}
+  if (typeof window.db !== 'undefined' && window.db.collection) {
+    window.db.collection('settings').doc('custom_causes').set({ list: arr }).catch(err => console.warn("Firestore save causes warning:", err));
+  }
 }
 
 function buildEmojiPickerGrid() {
@@ -2753,7 +2820,14 @@ function injectCustomCauseOptions() {
       div.className = 'nxt-drop-item';
       div.dataset.value = name;
       div.textContent = name;
-      div.onclick = () => pickDropdown('woundCauseSearch','woundCause', name, name);
+      div.onmousedown = (e) => {
+        e.preventDefault();
+        pickDropdown('woundCauseSearch','woundCause', name, name);
+      };
+      div.onclick = (e) => {
+        e.preventDefault();
+        pickDropdown('woundCauseSearch','woundCause', name, name);
+      };
       drop.appendChild(div);
     });
   }
