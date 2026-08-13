@@ -2419,12 +2419,12 @@ function selectReturningPatient(recordId) {
   const patients = typeof getPatients === 'function' ? (getPatients() || []) : [];
   const targetId = String(recordId).trim().toLowerCase();
   
-  // Robust case-insensitive, trimmed loose matching
+  // Robust case-insensitive, trimmed loose matching across id, patientId, and fullName
   const p = patients.find(pt => {
     if (!pt) return false;
     const ptId = String(pt.id || '').trim().toLowerCase();
     const ptPatientId = String(pt.patientId || '').trim().toLowerCase();
-    const ptFullName = String(pt.fullName || '').trim().toLowerCase();
+    const ptFullName = String(pt.fullName || pt.name || '').trim().toLowerCase();
     return ptId === targetId || ptPatientId === targetId || (targetId.length > 2 && ptFullName === targetId);
   });
   if (!p) return;
@@ -2432,21 +2432,35 @@ function selectReturningPatient(recordId) {
   const flagEl = document.getElementById('isReturningPatient');
   if (flagEl) flagEl.value = 'true';
 
-  // Format DOB to DD/MM/YYYY if ISO format (YYYY-MM-DD) or similar
-  let dobFormatted = p.dob || '';
+  // Extract and normalize values to handle any server (Firestore) vs local schema variations
+  const patientIdVal = p.patientId || p.id || '';
+  const fullNameVal  = p.fullName || p.name || '';
+  
+  // Format DOB (ISO YYYY-MM-DD to DD/MM/YYYY)
+  let rawDob = p.dob || p.dateOfBirth || '';
+  let dobFormatted = rawDob;
   if (dobFormatted && /^\d{4}-\d{2}-\d{2}$/.test(dobFormatted)) {
     const parts = dobFormatted.split('-');
     dobFormatted = `${parts[2]}/${parts[1]}/${parts[0]}`;
   }
 
+  // Phone normalization: handle numeric values (788123456) or strings
+  let phoneVal = String(p.phone || p.phoneNo || p.telephone || '').trim();
+  if (phoneVal.length === 9 && phoneVal.startsWith('7')) {
+    phoneVal = '0' + phoneVal;
+  }
+
+  const insuranceNoVal = p.insuranceNo || p.insuranceNumber || p.policyNo || '';
+  const ageVal = (p.age !== undefined && p.age !== null) ? String(p.age) : '';
+
   // Auto-fill core text fields
   const fieldsToFill = [
-    { id: 'patientId', val: p.patientId },
-    { id: 'fullName', val: p.fullName },
+    { id: 'patientId', val: patientIdVal },
+    { id: 'fullName', val: fullNameVal },
     { id: 'dob', val: dobFormatted },
-    { id: 'age', val: p.age },
-    { id: 'phone', val: p.phone },
-    { id: 'insuranceNo', val: p.insuranceNo }
+    { id: 'age', val: ageVal },
+    { id: 'phone', val: phoneVal },
+    { id: 'insuranceNo', val: insuranceNoVal }
   ];
 
   fieldsToFill.forEach(f => {
@@ -2462,7 +2476,8 @@ function selectReturningPatient(recordId) {
   });
 
   // Handle Sex Pill with normalization
-  let normalizedSex = p.sex;
+  let rawSex = p.sex || p.gender || '';
+  let normalizedSex = rawSex;
   if (normalizedSex) {
     const s = String(normalizedSex).trim().toLowerCase();
     if (s === 'm' || s === 'male') normalizedSex = 'Male';
@@ -2473,36 +2488,43 @@ function selectReturningPatient(recordId) {
     clearFieldError('sex');
   }
 
-  // Handle Insurance Type Searchable Dropdown
-  if (p.insuranceType && typeof pickDropdown === 'function') {
-    pickDropdown('insuranceTypeSearch', 'insuranceType', p.insuranceType, p.insuranceType);
+  // Handle Insurance Type Searchable Dropdown with alias matching
+  let insuranceTypeVal = p.insuranceType || p.insurance || '';
+  if (insuranceTypeVal) {
+    const itLower = insuranceTypeVal.toLowerCase().trim();
+    if (itLower === 'rama' || itLower === 'rssb' || itLower === 'rssb/rama') insuranceTypeVal = 'RSSB / RAMA';
+    else if (itLower === 'mutuelle' || itLower === 'mutuelle de santé') insuranceTypeVal = 'Mutuelle de Sante';
+  }
+  if (insuranceTypeVal && typeof pickDropdown === 'function') {
+    pickDropdown('insuranceTypeSearch', 'insuranceType', insuranceTypeVal, insuranceTypeVal);
   }
 
   // Handle Wound Cause Searchable Dropdown
-  if (p.woundCause && typeof pickDropdown === 'function') {
-    pickDropdown('woundCauseSearch', 'woundCause', p.woundCause, p.woundCause);
+  const woundCauseVal = p.woundCause || p.cause || '';
+  if (woundCauseVal && typeof pickDropdown === 'function') {
+    pickDropdown('woundCauseSearch', 'woundCause', woundCauseVal, woundCauseVal);
   }
 
   // Recalculate age label if DOB is available
-  if (p.dob && typeof calcAgeFromDob === 'function') {
+  if (rawDob && typeof calcAgeFromDob === 'function') {
     calcAgeFromDob();
   }
 
   // Fallback age if calculation returns empty or 0
   const ageInput = document.getElementById('age');
-  if (ageInput && (!ageInput.value || ageInput.value === '0') && p.age) {
-    ageInput.value = p.age;
+  if (ageInput && (!ageInput.value || ageInput.value === '0') && ageVal) {
+    ageInput.value = ageVal;
   }
 
   // Update returning patient search input & badge display
   const input = document.getElementById('returningPatientInput');
   if (input) {
-    input.value = `${p.fullName || 'Patient'} (${p.patientId || ''})`;
+    input.value = `${fullNameVal || 'Patient'} (${patientIdVal || ''})`;
   }
 
   const summaryEl = document.getElementById('loadedPatientSummary');
   if (summaryEl) {
-    summaryEl.textContent = `${p.fullName || 'Unknown'} — ${p.patientId || ''}`;
+    summaryEl.textContent = `${fullNameVal || 'Unknown'} — ${patientIdVal || ''}`;
   }
 
   const badge = document.getElementById('returningPatientBadge');
