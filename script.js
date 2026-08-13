@@ -2310,12 +2310,16 @@ function getUniquePatientsList() {
   return Array.from(map.values());
 }
 
+let _returningPatientBlurTimer = null;
+
 function closeReturningPatientDropdownNow() {
+  clearTimeout(_returningPatientBlurTimer);
   const drop = document.getElementById('returningPatient-drop');
   if (drop) drop.classList.add('hidden');
 }
 
 function openReturningPatientDropdown() {
+  attachReturningPatientEvents();
   const drop = document.getElementById('returningPatient-drop');
   if (!drop) return;
   filterReturningPatientDropdown();
@@ -2323,12 +2327,52 @@ function openReturningPatientDropdown() {
 }
 
 function closeReturningPatientDropdownDelay() {
-  setTimeout(() => {
+  clearTimeout(_returningPatientBlurTimer);
+  _returningPatientBlurTimer = setTimeout(() => {
     closeReturningPatientDropdownNow();
-  }, 100);
+  }, 250);
+}
+
+function attachReturningPatientEvents() {
+  const drop = document.getElementById('returningPatient-drop');
+  if (!drop || drop.dataset.eventsBound) return;
+  drop.dataset.eventsBound = '1';
+
+  const selectHandler = (e) => {
+    const item = e.target.closest('.nxt-drop-patient-item');
+    if (!item) return;
+    e.preventDefault();
+    e.stopPropagation();
+    clearTimeout(_returningPatientBlurTimer);
+    const recId = item.dataset.recordId;
+    if (recId) {
+      selectReturningPatient(recId);
+    }
+  };
+
+  drop.addEventListener('mousedown', selectHandler);
+  drop.addEventListener('touchstart', selectHandler, { passive: false });
+  drop.addEventListener('click', selectHandler);
+}
+
+function handleReturningPatientKeyDown(e) {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    const drop = document.getElementById('returningPatient-drop');
+    const firstItem = drop ? drop.querySelector('.nxt-drop-patient-item') : null;
+    if (firstItem && firstItem.dataset.recordId) {
+      selectReturningPatient(firstItem.dataset.recordId);
+    } else {
+      const input = document.getElementById('returningPatientInput');
+      if (input && input.value.trim()) {
+        selectReturningPatient(input.value.trim());
+      }
+    }
+  }
 }
 
 function filterReturningPatientDropdown() {
+  attachReturningPatientEvents();
   const drop = document.getElementById('returningPatient-drop');
   const input = document.getElementById('returningPatientInput');
   if (!drop || !input) return;
@@ -2348,7 +2392,7 @@ function filterReturningPatientDropdown() {
     drop.innerHTML = `<div class="nxt-drop-item" style="color: #64748b; font-style: italic; padding: 12px;">No matching returning patients found</div>`;
   } else {
     drop.innerHTML = filtered.slice(0, 15).map(p => `
-      <div class="nxt-drop-patient-item" onmousedown="event.preventDefault(); selectReturningPatient('${escHtml(p.id || p.patientId)}')">
+      <div class="nxt-drop-patient-item" data-record-id="${escHtml(p.id || p.patientId)}">
         <div class="nxt-drop-patient-name">
           <span>${escHtml(p.fullName || 'Unknown')}</span>
           <span class="nxt-drop-patient-id-tag">${escHtml(p.patientId || 'NO-ID')}</span>
@@ -2371,21 +2415,31 @@ function startNewVisitForPatient(recordId) {
 }
 
 function selectReturningPatient(recordId) {
+  if (!recordId) return;
   const patients = typeof getPatients === 'function' ? (getPatients() || []) : [];
-  const p = patients.find(pt => pt.id === recordId || pt.patientId === recordId);
+  const targetId = String(recordId).trim().toLowerCase();
+  
+  // Robust case-insensitive, trimmed loose matching
+  const p = patients.find(pt => {
+    if (!pt) return false;
+    const ptId = String(pt.id || '').trim().toLowerCase();
+    const ptPatientId = String(pt.patientId || '').trim().toLowerCase();
+    const ptFullName = String(pt.fullName || '').trim().toLowerCase();
+    return ptId === targetId || ptPatientId === targetId || (targetId.length > 2 && ptFullName === targetId);
+  });
   if (!p) return;
 
   const flagEl = document.getElementById('isReturningPatient');
   if (flagEl) flagEl.value = 'true';
 
-  // Format DOB to DD/MM/YYYY if ISO format (YYYY-MM-DD)
+  // Format DOB to DD/MM/YYYY if ISO format (YYYY-MM-DD) or similar
   let dobFormatted = p.dob || '';
   if (dobFormatted && /^\d{4}-\d{2}-\d{2}$/.test(dobFormatted)) {
     const parts = dobFormatted.split('-');
     dobFormatted = `${parts[2]}/${parts[1]}/${parts[0]}`;
   }
 
-  // Auto-fill fields
+  // Auto-fill core text fields
   const fieldsToFill = [
     { id: 'patientId', val: p.patientId },
     { id: 'fullName', val: p.fullName },
@@ -2419,9 +2473,14 @@ function selectReturningPatient(recordId) {
     clearFieldError('sex');
   }
 
-  // Handle Insurance Type Dropdown
+  // Handle Insurance Type Searchable Dropdown
   if (p.insuranceType && typeof pickDropdown === 'function') {
     pickDropdown('insuranceTypeSearch', 'insuranceType', p.insuranceType, p.insuranceType);
+  }
+
+  // Handle Wound Cause Searchable Dropdown
+  if (p.woundCause && typeof pickDropdown === 'function') {
+    pickDropdown('woundCauseSearch', 'woundCause', p.woundCause, p.woundCause);
   }
 
   // Recalculate age label if DOB is available
@@ -2429,15 +2488,21 @@ function selectReturningPatient(recordId) {
     calcAgeFromDob();
   }
 
+  // Fallback age if calculation returns empty or 0
+  const ageInput = document.getElementById('age');
+  if (ageInput && (!ageInput.value || ageInput.value === '0') && p.age) {
+    ageInput.value = p.age;
+  }
+
   // Update returning patient search input & badge display
   const input = document.getElementById('returningPatientInput');
   if (input) {
-    input.value = `${p.fullName} (${p.patientId})`;
+    input.value = `${p.fullName || 'Patient'} (${p.patientId || ''})`;
   }
 
   const summaryEl = document.getElementById('loadedPatientSummary');
   if (summaryEl) {
-    summaryEl.textContent = `${p.fullName} — ${p.patientId}`;
+    summaryEl.textContent = `${p.fullName || 'Unknown'} — ${p.patientId || ''}`;
   }
 
   const badge = document.getElementById('returningPatientBadge');
@@ -2446,8 +2511,7 @@ function selectReturningPatient(recordId) {
   const clearBtn = document.getElementById('clearReturningPatientBtn');
   if (clearBtn) clearBtn.classList.remove('hidden');
 
-  const drop = document.getElementById('returningPatient-drop');
-  if (drop) drop.classList.add('hidden');
+  closeReturningPatientDropdownNow();
 
   // Prevent background autoscroll cascade from jumping past Insurance
   const form = document.getElementById('patientForm');
@@ -2477,8 +2541,7 @@ function clearReturningPatientSelection() {
   const clearBtn = document.getElementById('clearReturningPatientBtn');
   if (clearBtn) clearBtn.classList.add('hidden');
 
-  const drop = document.getElementById('returningPatient-drop');
-  if (drop) drop.classList.add('hidden');
+  closeReturningPatientDropdownNow();
 
   if (typeof saveDraftNow === 'function') saveDraftNow();
 }

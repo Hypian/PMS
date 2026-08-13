@@ -394,6 +394,7 @@
                   <input class="nxt-input" type="text" id="returningPatientInput" placeholder="Search returning patient by ID, Name or Phone..." autocomplete="off"
                     onfocus="openReturningPatientDropdown()"
                     oninput="filterReturningPatientDropdown()"
+                    onkeydown="handleReturningPatientKeyDown(event)"
                     onblur="closeReturningPatientDropdownDelay()" />
                   <button type="button" id="clearReturningPatientBtn" class="nxt-clear-returning-btn hidden" onclick="clearReturningPatientSelection()" title="Clear selection / New Patient">
                     ✕ Clear
