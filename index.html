@@ -184,6 +184,16 @@
             <div class="stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></div>
             <div class="stat-info"><span class="stat-label">Night Shift Patients</span><span class="stat-value" id="statNight">0</span></div>
           </div>
+          <div class="stat-card stat-orange">
+            <div class="stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v6"/><path d="M12 16v6"/><path d="M4.93 4.93l4.24 4.24"/><path d="M14.83 14.83l4.24 4.24"/><path d="M2 12h6"/><path d="M16 12h6"/><path d="M4.93 19.07l4.24-4.24"/><path d="M14.83 9.17l4.24-4.24"/></svg></div>
+            <div class="stat-info"><span class="stat-label">Pending Access</span><span class="stat-value" id="statPendingApprovals">0</span></div>
+          </div>
+        </div>
+
+        <div class="section-card" style="margin-top:18px;">
+          <h3 class="report-section-title">Access Requests</h3>
+          <p id="pendingRequestSummary" class="page-desc">No access requests waiting for review.</p>
+          <div id="adminAccessRequestList" style="display:flex; flex-direction:column; gap:10px; margin-top:12px;"></div>
         </div>
         <div class="section-card">
           <div class="section-card-header">
@@ -955,6 +965,44 @@
             </button>
           </div>
           <div id="insuranceCustomList"></div>
+        </div>
+
+        <!-- Pending Access Requests -->
+        <div class="section-card">
+          <h3 class="report-section-title">Access Requests</h3>
+          <p class="page-desc">Review newly created accounts before they can access patient data.</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Username</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="accessRequestTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Access Requests -->
+        <div class="section-card">
+          <h3 class="report-section-title">Access Requests</h3>
+          <p class="page-desc">Review newly created accounts before they can access patient data.</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Username</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="accessRequestTableBody"></tbody>
+            </table>
+          </div>
         </div>
 
         <!-- User Management -->

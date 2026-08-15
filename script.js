@@ -27,11 +27,16 @@ function normalizeUserRecord(user) {
   }
   delete normalized.password;
   if (typeof normalized.active === 'undefined') normalized.active = true;
+  if (typeof normalized.approved === 'undefined') normalized.approved = true;
   return normalized;
 }
 
 function isUserActive(user) {
   return !!user && user.active !== false && user.isActive !== false;
+}
+
+function isUserApproved(user) {
+  return !!user && (user.role === 'admin' || user.approved !== false);
 }
 function escHtml(str) {
   return String(str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -123,7 +128,8 @@ async function ensureSeedAdminUser() {
     passwordHash: DEFAULT_ADMIN_PASSWORD_HASH,
     role: 'admin',
     name: 'ADMIN USER',
-    active: true
+    active: true,
+    approved: true
   };
 
   // Pre-create standard auth user if it doesn't exist
@@ -274,7 +280,8 @@ if (typeof firebase !== 'undefined') {
 
   // Sync Users
   window.db.collection('users').onSnapshot(snapshot => {
-    usersCache = snapshot.docs.map(doc => doc.data());
+    usersCache = snapshot.docs.map(doc => normalizeUserRecord(doc.data()));
+    usersCache = usersCache.filter(Boolean);
     migrateSavedNamesToUppercase();
     if (typeof renderUserManagement === 'function') renderUserManagement();
   }, err => {
@@ -320,7 +327,7 @@ function savePatients(arr) {
 }
 
 function getStoredUsers() {
-  return usersCache;
+  return (Array.isArray(usersCache) ? usersCache : []).map(u => normalizeUserRecord(u)).filter(Boolean);
 }
 
 function saveStoredUsers(arr) {
@@ -334,6 +341,31 @@ function isUsernameTaken(username) {
 
 function getAllUsers() {
   return getStoredUsers();
+}
+
+function getAccessRequests() {
+  return getAllUsers().filter(u => u && u.role !== 'admin' && u.approved === false);
+}
+
+async function validateCurrentSession() {
+  const session = currentUser();
+  if (!session || !session.username) return true;
+
+  try {
+    if (!window.db || typeof window.db.collection !== 'function') return true;
+    const userDoc = await window.db.collection('users').doc(session.username.toLowerCase()).get();
+    if (!userDoc.exists) return true;
+
+    const userData = normalizeUserRecord(userDoc.data());
+    if (!isUserApproved(userData) || !isUserActive(userData)) {
+      doLogout('approval');
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('Session validation warning:', err);
+    return true;
+  }
 }
 
 function getVisiblePatients() {
@@ -414,14 +446,15 @@ async function doSignup() {
       passwordHash: hashPassword(password), // keep for backwards compatibility if needed
       role,
       name,
-      active: true
+      active: true,
+      approved: role === 'admin' ? true : false
     };
 
     await window.db.collection('users').doc(username.toLowerCase()).set(userData);
 
-    logAuditEvent('USER_SIGNUP', { username, role });
+    logAuditEvent('USER_SIGNUP', { username, role, approved: userData.approved });
 
-    success.textContent = 'Account created successfully. Please sign in.';
+    success.textContent = 'Account created successfully. Your access is pending admin review and waiting for approval.';
     success.classList.remove('hidden');
     clearSignupFields();
     setTimeout(() => {
@@ -524,7 +557,13 @@ async function doLogin() {
     // Fetch user metadata document directly from firestore
     const userDoc = await window.db.collection('users').doc(user.toLowerCase()).get();
     if (userDoc.exists) {
-      const userData = userDoc.data();
+      const userData = normalizeUserRecord(userDoc.data());
+      if (!isUserApproved(userData)) {
+        err.textContent = 'Your account is pending admin approval. Please wait for approval before accessing patient data.';
+        err.classList.remove('hidden');
+        window.auth.signOut();
+        return;
+      }
       if (!isUserActive(userData)) {
         err.textContent = 'Account deactivated. Please contact an administrator.';
         err.classList.remove('hidden');
@@ -539,7 +578,13 @@ async function doLogin() {
       // Fallback in case document ID is different (e.g. capitalized)
       const querySnap = await window.db.collection('users').where("uid", "==", userCredential.user.uid).get();
       if (!querySnap.empty) {
-        const userData = querySnap.docs[0].data();
+        const userData = normalizeUserRecord(querySnap.docs[0].data());
+        if (!isUserApproved(userData)) {
+          err.textContent = 'Your account is pending admin approval. Please wait for approval before accessing patient data.';
+          err.classList.remove('hidden');
+          window.auth.signOut();
+          return;
+        }
         if (!isUserActive(userData)) {
           err.textContent = 'Account deactivated. Please contact an administrator.';
           err.classList.remove('hidden');
@@ -551,11 +596,9 @@ async function doLogin() {
         logAuditEvent('USER_LOGIN', { username: userData.username });
         showApp();
       } else {
-        // Fallback info if firestore doc isn't created yet
-        localStorage.setItem(SESSION_KEY, JSON.stringify({ username: user, name: (user || '').toUpperCase(), role: 'normal' }));
-        err.classList.add('hidden');
-        logAuditEvent('USER_LOGIN', { username: user });
-        showApp();
+        err.textContent = 'Your account is not available yet. Please contact the administrator.';
+        err.classList.remove('hidden');
+        window.auth.signOut();
       }
     }
   } catch (e) {
@@ -567,12 +610,18 @@ async function doLogin() {
 function doLogout(reason) {
   stopInactivityMonitor();
   logAuditEvent('USER_LOGOUT', { reason: reason || 'manual' });
-  window.auth.signOut();
+  if (window.auth && typeof window.auth.signOut === 'function') {
+    window.auth.signOut();
+  }
   localStorage.removeItem(SESSION_KEY);
-  document.getElementById('appShell').classList.add('hidden');
-  document.getElementById('loginScreen').classList.remove('hidden');
-  document.getElementById('loginUser').value = '';
-  document.getElementById('loginPass').value = '';
+  const appShell = document.getElementById('appShell');
+  const loginScreen = document.getElementById('loginScreen');
+  if (appShell) appShell.classList.add('hidden');
+  if (loginScreen) loginScreen.classList.remove('hidden');
+  const loginUser = document.getElementById('loginUser');
+  const loginPass = document.getElementById('loginPass');
+  if (loginUser) loginUser.value = '';
+  if (loginPass) loginPass.value = '';
   document.body.classList.remove('role-admin', 'role-normal');
   if (reason === 'inactivity') {
     const err = document.getElementById('loginError');
@@ -667,6 +716,34 @@ function renderDashboard() {
   document.getElementById('statTotal').textContent  = patients.length;
   document.getElementById('statDay').textContent    = todayPts.filter(p => p.shift === 'Day').length;
   document.getElementById('statNight').textContent  = todayPts.filter(p => p.shift === 'Night').length;
+
+  const pendingAccess = getAccessRequests();
+  const pendingStatEl = document.getElementById('statPendingApprovals');
+  if (pendingStatEl) pendingStatEl.textContent = pendingAccess.length;
+
+  const pendingSummaryEl = document.getElementById('pendingRequestSummary');
+  if (pendingSummaryEl) {
+    pendingSummaryEl.textContent = pendingAccess.length
+      ? `${pendingAccess.length} access request${pendingAccess.length !== 1 ? 's' : ''} waiting for review.`
+      : 'No access requests waiting for review.';
+  }
+
+  const accessListEl = document.getElementById('adminAccessRequestList');
+  if (accessListEl) {
+    if (!pendingAccess.length) {
+      accessListEl.innerHTML = '<div style="padding:10px 12px; border:1px solid #e2e8f0; border-radius:10px; background:#f8fafc; color:#475569;">No pending access requests.</div>';
+    } else {
+      accessListEl.innerHTML = pendingAccess.slice(0, 5).map(u => `
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 12px; border:1px solid #fcd34d; border-radius:10px; background:#fffbeb;">
+          <div>
+            <div style="font-weight:700; color:#1f2937;">${escHtml(u.name || u.username)}</div>
+            <div style="font-size:12px; color:#6b7280;">${escHtml(u.username)}</div>
+          </div>
+          <span style="padding:4px 8px; border-radius:999px; font-size:11px; font-weight:700; background:#fef3c7; color:#92400e;">Pending</span>
+        </div>
+      `).join('');
+    }
+  }
 
   renderCalGrid(patients);
 }
@@ -2612,10 +2689,20 @@ function calcAgeFromDob() {
   if (loader) loader.classList.add('hidden');
 
   if (isLoggedIn()) {
-    showApp();
+    const sessionValid = await validateCurrentSession();
+    if (sessionValid) {
+      showApp();
+    } else {
+      const loginScreen = document.getElementById('loginScreen');
+      const appShell = document.getElementById('appShell');
+      if (loginScreen) loginScreen.classList.remove('hidden');
+      if (appShell) appShell.classList.add('hidden');
+    }
   } else {
-    document.getElementById('loginScreen').classList.remove('hidden');
-    document.getElementById('appShell').classList.add('hidden');
+    const loginScreen = document.getElementById('loginScreen');
+    const appShell = document.getElementById('appShell');
+    if (loginScreen) loginScreen.classList.remove('hidden');
+    if (appShell) appShell.classList.add('hidden');
   }
   updateClock();
 
@@ -2630,25 +2717,48 @@ function calcAgeFromDob() {
 //  User Management (Admin only) 
 function renderUserManagement() {
   const tbody = document.getElementById('userManagementTableBody');
+  const requestBody = document.getElementById('accessRequestTableBody');
   if (!tbody) return;
   tbody.innerHTML = '';
-  
+
   const allUsers = getAllUsers();
+  const pendingAccess = getAccessRequests();
+
+  if (requestBody) {
+    if (!pendingAccess.length) {
+      requestBody.innerHTML = '<tr><td colspan="4" class="empty-row">No access requests waiting for review.</td></tr>';
+    } else {
+      requestBody.innerHTML = pendingAccess.map(u => `
+        <tr>
+          <td>${escHtml(u.name || '—')}</td>
+          <td>${escHtml(u.username)}</td>
+          <td><span class="badge badge-followup">Pending Review</span></td>
+          <td>
+            <button class="btn btn-primary" style="padding:4px 8px; font-size:12px;" onclick="toggleUserApproval('${escHtml(u.username)}')">Approve</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+  }
   
   allUsers.forEach(u => {
     const isMainAdmin = u.username.toLowerCase() === 'admin';
     const isActive = u.active !== false;
-    
+    const isApproved = u.role === 'admin' || u.approved !== false;
+
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td>${escHtml(u.name)}</td>
       <td>${escHtml(u.username)}</td>
       <td>${u.role === 'admin' ? '<span class="badge badge-ins">Admin</span>' : '<span class="badge">Normal</span>'}</td>
-      <td>${isActive ? '<span class="badge badge-fresh">Active</span>' : '<span class="badge badge-infected">Inactive</span>'}</td>
+      <td>${isApproved ? (isActive ? '<span class="badge badge-fresh">Approved</span>' : '<span class="badge badge-infected">Inactive</span>') : '<span class="badge badge-followup">Pending</span>'}</td>
       <td>
-        <div class="action-btns" style="display:flex; gap:5px;">
+        <div class="action-btns" style="display:flex; gap:5px; flex-wrap:wrap;">
           <button class="btn btn-outline" style="padding:4px 8px; font-size:12px;" onclick="openEditUserModal('${escHtml(u.username)}')">Edit</button>
           ${isMainAdmin ? '' : `
+            <button class="btn ${isApproved ? 'btn-outline' : 'btn-primary'}" style="padding:4px 8px; font-size:12px;" onclick="toggleUserApproval('${escHtml(u.username)}')">
+              ${isApproved ? 'Unapprove' : 'Approve'}
+            </button>
             <button class="btn ${isActive ? 'btn-outline' : 'btn-primary'}" style="padding:4px 8px; font-size:12px;" onclick="toggleUserStatus('${escHtml(u.username)}')">
               ${isActive ? 'Deactivate' : 'Activate'}
             </button>
@@ -2659,6 +2769,20 @@ function renderUserManagement() {
     `;
     tbody.appendChild(tr);
   });
+}
+
+async function toggleUserApproval(username) {
+  if (username.toLowerCase() === 'admin') return;
+  const users = getStoredUsers();
+  const u = users.find(x => x.username === username);
+  if (!u) return;
+
+  const nextApproved = u.approved === false ? true : false;
+  await window.db.collection('users').doc(username.toLowerCase()).update({
+    approved: nextApproved,
+    active: nextApproved ? (u.active !== false) : false
+  });
+  renderUserManagement();
 }
 
 async function toggleUserStatus(username) {
