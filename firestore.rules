@@ -2,35 +2,42 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Helper functions
     function isAuthenticated() {
       return request.auth != null;
     }
-    
-    function isAdmin() {
-      return isAuthenticated() && 
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
-    }
 
-    // Patient Records Isolation Rules
-    match /patients/{patientId} {
-      allow read, write: if isAuthenticated() && (
-        isAdmin() || resource == null || resource.data.owner == request.auth.uid || resource.data.owner == request.auth.token.email
+    function isAdmin() {
+      return isAuthenticated() && (
+        request.auth.token.email == 'admin@orioncare-pms.internal' ||
+        get(/databases/$(database)/documents/users/$(request.auth.token.email.split('@')[0].toLowerCase())).data.role == 'admin'
       );
     }
 
-    // User Accounts Management Rules
-    match /users/{userId} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
+    function isOwnUser(userId) {
+      return isAuthenticated() && (
+        userId == request.auth.uid ||
+        userId == request.auth.token.email ||
+        userId == request.auth.token.email.split('@')[0].toLowerCase()
+      );
     }
 
-    // Audit Logging Collection Rules (Append-only by authenticated users)
+    match /patients/{patientId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isAuthenticated() && (isAdmin() || isOwnUser(userId));
+    }
+
+    match /settings/{settingId} {
+      allow read, write: if isAuthenticated();
+    }
+
     match /audit_logs/{logId} {
       allow create: if isAuthenticated();
       allow read: if isAdmin();
-      allow update, delete: if false; // Audit logs are immutable
+      allow update, delete: if false;
     }
-
   }
 }

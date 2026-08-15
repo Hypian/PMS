@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Minor Surgery Ward — Patient Management</title>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=2.1" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
 </head>
 <body>
@@ -77,6 +77,11 @@
       </div>
     </div>
     <p class="login-footer">Dream Medical Center Hospital &mdash; Internal Use Only</p>
+  </div>
+
+  <div id="appLoadingOverlay" class="app-loading-overlay hidden" aria-live="polite">
+    <div class="app-loading-spinner"></div>
+    <div class="app-loading-text" id="appLoadingText">Loading patient data...</div>
   </div>
 
   <!-- APP SHELL -->
@@ -1072,7 +1077,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
   <script src="firebase_config.js"></script>
-  <script src="script.js?v=2.0"></script>
+  <script src="script.js?v=2.1"></script>
 
   <!-- User Edit Modal -->
   <div class="val-overlay hidden" id="editUserOverlay" onclick="closeEditUserModal()">

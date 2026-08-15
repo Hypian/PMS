@@ -152,6 +152,40 @@ let patientsCache = (function() {
   } catch(e) { return []; }
 })();
 let usersCache = [];
+let patientsSyncReady = false;
+let usersSyncReady = false;
+let appLoadingTimeout = null;
+
+function setAppLoading(isLoading, message = 'Loading patient data...') {
+  const overlay = document.getElementById('appLoadingOverlay');
+  const text = document.getElementById('appLoadingText');
+  if (!overlay) return;
+  if (text) text.textContent = message;
+  overlay.classList.toggle('hidden', !isLoading);
+}
+
+function armAppLoadingFallback() {
+  if (appLoadingTimeout) {
+    clearTimeout(appLoadingTimeout);
+  }
+  appLoadingTimeout = setTimeout(() => {
+    patientsSyncReady = true;
+    usersSyncReady = true;
+    setAppLoading(false, 'Loading patient data...');
+  }, 8000);
+}
+
+function handleAppDataReady() {
+  if (appLoadingTimeout) {
+    clearTimeout(appLoadingTimeout);
+    appLoadingTimeout = null;
+  }
+  if (patientsSyncReady && usersSyncReady) {
+    setAppLoading(false, 'Loading patient data...');
+  } else {
+    armAppLoadingFallback();
+  }
+}
 
 function attachUppercaseNameListeners() {
   const nameFieldIds = ['fullName', 'signupFullName', 'editUserName', 'nurseName'];
@@ -270,9 +304,11 @@ if (typeof firebase !== 'undefined') {
       migrateSavedNamesToUppercase();
       savePatients(patientsCache);
     }
+    patientsSyncReady = true;
     if (typeof renderDashboard === 'function') renderDashboard();
     if (typeof renderRecords === 'function') renderRecords();
     if (typeof renderReport === 'function') renderReport();
+    handleAppDataReady();
     showSyncState('synced', 'Synced & Up to Date');
   }, err => {
     console.error("Firestore sync patients error:", err);
@@ -283,8 +319,10 @@ if (typeof firebase !== 'undefined') {
     usersCache = snapshot.docs.map(doc => normalizeUserRecord(doc.data()));
     usersCache = usersCache.filter(Boolean);
     migrateSavedNamesToUppercase();
+    usersSyncReady = true;
     if (typeof renderDashboard === 'function') renderDashboard();
     if (typeof renderUserManagement === 'function') renderUserManagement();
+    handleAppDataReady();
   }, err => {
     console.error("Firestore sync users error:", err);
   });
@@ -378,19 +416,49 @@ function getVisiblePatients() {
 }
 
 function showLogin() {
-  document.getElementById('signupCard').classList.add('hidden');
-  document.getElementById('loginCard').classList.remove('hidden');
-  document.getElementById('signupError').classList.add('hidden');
-  document.getElementById('signupSuccess').classList.add('hidden');
-  document.getElementById('loginError').classList.add('hidden');
+  resetActiveAppState();
+  const signupCard = document.getElementById('signupCard');
+  const loginCard = document.getElementById('loginCard');
+  const appShell = document.getElementById('appShell');
+  const loginScreen = document.getElementById('loginScreen');
+  if (signupCard) signupCard.classList.add('hidden');
+  if (loginCard) loginCard.classList.remove('hidden');
+  if (appShell) appShell.classList.add('hidden');
+  if (loginScreen) loginScreen.classList.remove('hidden');
+  const signupError = document.getElementById('signupError');
+  const signupSuccess = document.getElementById('signupSuccess');
+  const loginError = document.getElementById('loginError');
+  if (signupError) signupError.classList.add('hidden');
+  if (signupSuccess) signupSuccess.classList.add('hidden');
+  if (loginError) loginError.classList.add('hidden');
 }
 function showSignup() {
-  document.getElementById('loginCard').classList.add('hidden');
-  document.getElementById('signupCard').classList.remove('hidden');
-  document.getElementById('loginError').classList.add('hidden');
-  document.getElementById('signupError').classList.add('hidden');
-  document.getElementById('signupSuccess').classList.add('hidden');
+  resetActiveAppState();
+  const loginCard = document.getElementById('loginCard');
+  const signupCard = document.getElementById('signupCard');
+  const appShell = document.getElementById('appShell');
+  const loginScreen = document.getElementById('loginScreen');
+  if (loginCard) loginCard.classList.add('hidden');
+  if (signupCard) signupCard.classList.remove('hidden');
+  if (appShell) appShell.classList.add('hidden');
+  if (loginScreen) loginScreen.classList.remove('hidden');
+  const loginError = document.getElementById('loginError');
+  const signupError = document.getElementById('signupError');
+  const signupSuccess = document.getElementById('signupSuccess');
+  if (loginError) loginError.classList.add('hidden');
+  if (signupError) signupError.classList.add('hidden');
+  if (signupSuccess) signupSuccess.classList.add('hidden');
   clearSignupFields();
+}
+
+function resetActiveAppState() {
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+  document.body.classList.remove('role-admin', 'role-normal');
+  ['viewModal', 'editUserOverlay'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.classList.add('hidden');
+  });
 }
 function clearSignupFields() {
   ['signupFullName', 'signupUsername', 'signupPassword', 'signupConfirmPassword'].forEach(id => {
@@ -521,17 +589,20 @@ function stopInactivityMonitor() {
 }
 
 function showApp() {
+  resetActiveAppState();
   const loginScreen = document.getElementById('loginScreen');
   const appShell = document.getElementById('appShell');
   if (loginScreen) loginScreen.classList.add('hidden');
   if (appShell) appShell.classList.remove('hidden');
 
-  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
-  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+  const loginError = document.getElementById('loginError');
+  if (loginError) loginError.classList.add('hidden');
 
+  setAppLoading(true, 'Loading your workspace...');
+  armAppLoadingFallback();
   applyRoleUI();
-  injectCustomInsuranceOptions();
-  injectCustomCauseOptions();
+  if (typeof injectCustomInsuranceOptions === 'function') injectCustomInsuranceOptions();
+  if (typeof injectCustomCauseOptions === 'function') injectCustomCauseOptions();
   updateClock();
   startInactivityMonitor();
   showPage(isAdmin() ? 'dashboard' : 'newPatient');
@@ -554,15 +625,11 @@ async function doLogin() {
   const err  = document.getElementById('loginError');
   err.classList.add('hidden');
 
-  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
-  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+  resetActiveAppState();
 
   try {
     const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user);
     const fakeEmail = isEmail ? user.toLowerCase() : `${user.toLowerCase()}@orioncare-pms.internal`;
-
-    document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
-    document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
 
     // Auth login
     const userCredential = await window.auth.signInWithEmailAndPassword(fakeEmail, pass);
@@ -624,13 +691,18 @@ function doLogout(reason) {
   stopInactivityMonitor();
   logAuditEvent('USER_LOGOUT', { reason: reason || 'manual' });
   if (window.auth && typeof window.auth.signOut === 'function') {
-    window.auth.signOut();
+    window.auth.signOut().catch(() => {});
   }
   localStorage.removeItem(SESSION_KEY);
+  patientsSyncReady = false;
+  usersSyncReady = false;
+  if (appLoadingTimeout) {
+    clearTimeout(appLoadingTimeout);
+    appLoadingTimeout = null;
+  }
+  setAppLoading(false);
 
-  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
-  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
-  document.body.classList.remove('role-admin', 'role-normal');
+  resetActiveAppState();
 
   const appShell = document.getElementById('appShell');
   const loginScreen = document.getElementById('loginScreen');
@@ -2707,6 +2779,7 @@ function calcAgeFromDob() {
   const loader = document.getElementById('initialLoader');
   if (loader) loader.classList.add('hidden');
 
+  setAppLoading(false);
   if (isLoggedIn()) {
     const sessionValid = await validateCurrentSession();
     if (sessionValid) {
@@ -2805,7 +2878,20 @@ async function toggleUserApproval(username) {
   const currentSession = currentUser();
   if (currentSession && currentSession.username && currentSession.username.toLowerCase() === username.toLowerCase()) {
     localStorage.removeItem(SESSION_KEY);
-    window.location.reload();
+    if (window.auth && typeof window.auth.signOut === 'function') {
+      try {
+        await window.auth.signOut();
+      } catch (err) {
+        console.warn('Session sign-out during approval update warning:', err);
+      }
+    }
+    resetActiveAppState();
+    const loginError = document.getElementById('loginError');
+    if (loginError) {
+      loginError.textContent = 'Your access has changed. Please sign in again.';
+      loginError.classList.remove('hidden');
+    }
+    showLogin();
     return;
   }
 
@@ -2943,6 +3029,47 @@ function renderInsuranceManagement() {
         </button>
       </div>`).join('')
     : '<p class="page-desc">No custom insurance types added yet.</p>';
+}
+
+function injectCustomCauseOptions() {
+  const custom = getCustomCauses();
+  if (!Array.isArray(custom) || !custom.length) return;
+
+  const targetIds = ['woundCauseSearch', 'calFilterCause'];
+  targetIds.forEach(id => {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    custom.forEach(c => {
+      const name = typeof c === 'string' ? c : (c && c.name) || '';
+      if (!name) return;
+      if ([...sel.options].some(o => o.value === name)) return;
+      const opt = document.createElement('option');
+      opt.value = name;
+      opt.textContent = name;
+      sel.appendChild(opt);
+    });
+  });
+
+  const drop = document.getElementById('woundCauseSearch-drop');
+  if (drop) {
+    custom.forEach(c => {
+      const name = typeof c === 'string' ? c : (c && c.name) || '';
+      if (!name || drop.querySelector(`[data-value="${CSS.escape(name)}"]`)) return;
+      const div = document.createElement('div');
+      div.className = 'nxt-drop-item';
+      div.dataset.value = name;
+      div.textContent = name;
+      div.onmousedown = (e) => {
+        e.preventDefault();
+        pickDropdown('woundCauseSearch', 'woundCause', name, name);
+      };
+      div.onclick = (e) => {
+        e.preventDefault();
+        pickDropdown('woundCauseSearch', 'woundCause', name, name);
+      };
+      drop.appendChild(div);
+    });
+  }
 }
 
 function addInsuranceType() {
