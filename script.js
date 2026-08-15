@@ -283,6 +283,7 @@ if (typeof firebase !== 'undefined') {
     usersCache = snapshot.docs.map(doc => normalizeUserRecord(doc.data()));
     usersCache = usersCache.filter(Boolean);
     migrateSavedNamesToUppercase();
+    if (typeof renderDashboard === 'function') renderDashboard();
     if (typeof renderUserManagement === 'function') renderUserManagement();
   }, err => {
     console.error("Firestore sync users error:", err);
@@ -520,8 +521,14 @@ function stopInactivityMonitor() {
 }
 
 function showApp() {
-  document.getElementById('loginScreen').classList.add('hidden');
-  document.getElementById('appShell').classList.remove('hidden');
+  const loginScreen = document.getElementById('loginScreen');
+  const appShell = document.getElementById('appShell');
+  if (loginScreen) loginScreen.classList.add('hidden');
+  if (appShell) appShell.classList.remove('hidden');
+
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+
   applyRoleUI();
   injectCustomInsuranceOptions();
   injectCustomCauseOptions();
@@ -547,10 +554,16 @@ async function doLogin() {
   const err  = document.getElementById('loginError');
   err.classList.add('hidden');
 
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+
   try {
     const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user);
     const fakeEmail = isEmail ? user.toLowerCase() : `${user.toLowerCase()}@orioncare-pms.internal`;
-    
+
+    document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+
     // Auth login
     const userCredential = await window.auth.signInWithEmailAndPassword(fakeEmail, pass);
     
@@ -573,7 +586,7 @@ async function doLogin() {
       localStorage.setItem(SESSION_KEY, JSON.stringify({ username: userData.username, name: (userData.name || '').toUpperCase(), role: userData.role }));
       err.classList.add('hidden');
       logAuditEvent('USER_LOGIN', { username: userData.username });
-      showApp();
+      setTimeout(() => showApp(), 0);
     } else {
       // Fallback in case document ID is different (e.g. capitalized)
       const querySnap = await window.db.collection('users').where("uid", "==", userCredential.user.uid).get();
@@ -614,6 +627,11 @@ function doLogout(reason) {
     window.auth.signOut();
   }
   localStorage.removeItem(SESSION_KEY);
+
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+  document.body.classList.remove('role-admin', 'role-normal');
+
   const appShell = document.getElementById('appShell');
   const loginScreen = document.getElementById('loginScreen');
   if (appShell) appShell.classList.add('hidden');
@@ -622,7 +640,6 @@ function doLogout(reason) {
   const loginPass = document.getElementById('loginPass');
   if (loginUser) loginUser.value = '';
   if (loginPass) loginPass.value = '';
-  document.body.classList.remove('role-admin', 'role-normal');
   if (reason === 'inactivity') {
     const err = document.getElementById('loginError');
     if (err) {
@@ -670,14 +687,16 @@ function showPage(name) {
 
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
-  document.getElementById(`page-${name}`)?.classList.add('active');
-  document.querySelector(`.nav-item[data-page="${name}"]`)?.classList.add('active');
+  const targetPage = document.getElementById(`page-${name}`);
+  if (targetPage) targetPage.classList.add('active');
+  const navItem = document.querySelector(`.nav-item[data-page="${name}"]`);
+  if (navItem) navItem.classList.add('active');
   const pt = document.getElementById('pageTitle');
   if (pt) pt.textContent = PAGE_TITLES[name] || '';
 
-  if (name === 'dashboard')   renderDashboard();
-  if (name === 'newPatient')  initNewPatientForm();
-  if (name === 'records')     renderRecords();
+  if (name === 'dashboard') renderDashboard();
+  if (name === 'newPatient') initNewPatientForm();
+  if (name === 'records') renderRecords();
   if (name === 'shiftReport') initShiftReport();
   if (name === 'management') {
     renderUserManagement();
@@ -685,7 +704,7 @@ function showPage(name) {
     renderCauseManagement();
   }
 
-  if (window.innerWidth <= 700) document.getElementById('sidebar').classList.remove('open');
+  if (window.innerWidth <= 700) document.getElementById('sidebar')?.classList.remove('open');
 }
 
 //  Sidebar 
@@ -2782,7 +2801,17 @@ async function toggleUserApproval(username) {
     approved: nextApproved,
     active: nextApproved ? (u.active !== false) : false
   });
-  renderUserManagement();
+
+  const currentSession = currentUser();
+  if (currentSession && currentSession.username && currentSession.username.toLowerCase() === username.toLowerCase()) {
+    localStorage.removeItem(SESSION_KEY);
+    window.location.reload();
+    return;
+  }
+
+  if (typeof renderDashboard === 'function') renderDashboard();
+  if (typeof renderUserManagement === 'function') renderUserManagement();
+  if (typeof showPage === 'function' && isAdmin()) showPage('management');
 }
 
 async function toggleUserStatus(username) {
