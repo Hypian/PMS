@@ -160,7 +160,7 @@ function setAppLoading(isLoading, message = 'Loading patient data...') {
   const overlay = document.getElementById('appLoadingOverlay');
   const text = document.getElementById('appLoadingText');
   if (!overlay) return;
-  if (text) text.textContent = message;
+  if (text && message) text.textContent = message;
   overlay.classList.toggle('hidden', !isLoading);
 }
 
@@ -171,17 +171,35 @@ function armAppLoadingFallback() {
   appLoadingTimeout = setTimeout(() => {
     patientsSyncReady = true;
     usersSyncReady = true;
-    setAppLoading(false, 'Loading patient data...');
-  }, 8000);
+    if (typeof renderDashboard === 'function') renderDashboard();
+    setAppLoading(false);
+    const dbPage = document.getElementById('page-dashboard');
+    if (dbPage) {
+      dbPage.classList.add('active');
+      dbPage.style.display = 'block';
+    }
+  }, 4000);
 }
 
 function handleAppDataReady() {
-  if (appLoadingTimeout) {
-    clearTimeout(appLoadingTimeout);
-    appLoadingTimeout = null;
-  }
   if (patientsSyncReady && usersSyncReady) {
-    setAppLoading(false, 'Loading patient data...');
+    if (appLoadingTimeout) {
+      clearTimeout(appLoadingTimeout);
+      appLoadingTimeout = null;
+    }
+    if (typeof renderDashboard === 'function') {
+      renderDashboard();
+    }
+    const text = document.getElementById('appLoadingText');
+    if (text) text.textContent = 'Workspace ready';
+    setTimeout(() => {
+      setAppLoading(false);
+      const dbPage = document.getElementById('page-dashboard');
+      if (dbPage) {
+        dbPage.classList.add('active');
+        dbPage.style.display = 'block';
+      }
+    }, 250);
   } else {
     armAppLoadingFallback();
   }
@@ -295,65 +313,130 @@ function showSyncState(state, message) {
   }
 }
 
-// Initialize real-time listeners for patients and users
-if (typeof firebase !== 'undefined') {
+let _unsubPatients = null;
+let _unsubUsers = null;
+let _unsubInsurance = null;
+let _unsubCauses = null;
+
+function setupFirestoreSync() {
+  if (typeof firebase === 'undefined' || !window.db) return;
+
+  if (typeof _unsubPatients === 'function') { try { _unsubPatients(); } catch(e){} _unsubPatients = null; }
+  if (typeof _unsubUsers === 'function') { try { _unsubUsers(); } catch(e){} _unsubUsers = null; }
+  if (typeof _unsubInsurance === 'function') { try { _unsubInsurance(); } catch(e){} _unsubInsurance = null; }
+  if (typeof _unsubCauses === 'function') { try { _unsubCauses(); } catch(e){} _unsubCauses = null; }
+
+  showSyncState('syncing', 'Syncing from DB...');
+
   // Sync Patients
-  window.db.collection('patients').onSnapshot(snapshot => {
-    if (snapshot && snapshot.docs) {
-      patientsCache = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+  try {
+    _unsubPatients = window.db.collection('patients').onSnapshot(snapshot => {
+      if (snapshot && snapshot.docs) {
+        patientsCache = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        migrateSavedNamesToUppercase();
+        savePatients(patientsCache);
+      }
+      patientsSyncReady = true;
+      if (typeof renderDashboard === 'function') renderDashboard();
+      if (typeof renderRecords === 'function') renderRecords();
+      if (typeof renderReport === 'function') renderReport();
+      handleAppDataReady();
+      showSyncState('synced', 'Synced & Up to Date');
+    }, err => {
+      console.warn("Firestore sync patients note:", err.message || err);
+      patientsSyncReady = true;
+      handleAppDataReady();
+    });
+  } catch (e) {
+    patientsSyncReady = true;
+    handleAppDataReady();
+  }
+
+  // Sync Users
+  try {
+    _unsubUsers = window.db.collection('users').onSnapshot(snapshot => {
+      if (snapshot && snapshot.docs) {
+        usersCache = snapshot.docs.map(doc => normalizeUserRecord(doc.data()));
+        usersCache = usersCache.filter(Boolean);
+        migrateSavedNamesToUppercase();
+      }
+      usersSyncReady = true;
+      if (typeof renderDashboard === 'function') renderDashboard();
+      if (typeof renderUserManagement === 'function') renderUserManagement();
+      handleAppDataReady();
+    }, err => {
+      console.warn("Firestore sync users note:", err.message || err);
+      usersSyncReady = true;
+      handleAppDataReady();
+    });
+  } catch (e) {
+    usersSyncReady = true;
+    handleAppDataReady();
+  }
+
+  // Sync Custom Insurance
+  try {
+    _unsubInsurance = window.db.collection('settings').doc('custom_insurance').onSnapshot(doc => {
+      if (doc && doc.exists) {
+        const data = doc.data();
+        if (Array.isArray(data.list)) {
+          try { localStorage.setItem(INSURANCE_KEY, JSON.stringify(data.list)); } catch(e){}
+          if (typeof injectCustomInsuranceOptions === 'function') injectCustomInsuranceOptions();
+          if (typeof renderInsuranceManagement === 'function') renderInsuranceManagement();
+        }
+      }
+    }, err => console.warn("Insurance sync note:", err.message || err));
+  } catch (e) {}
+
+  // Sync Custom Causes
+  try {
+    _unsubCauses = window.db.collection('settings').doc('custom_causes').onSnapshot(doc => {
+      if (doc && doc.exists) {
+        const data = doc.data();
+        if (Array.isArray(data.list)) {
+          try { localStorage.setItem(CAUSE_KEY, JSON.stringify(data.list)); } catch(e){}
+          if (typeof injectCustomCauseOptions === 'function') injectCustomCauseOptions();
+          if (typeof renderCauseManagement === 'function') renderCauseManagement();
+        }
+      }
+    }, err => console.warn("Causes sync note:", err.message || err));
+  } catch (e) {}
+}
+
+async function fetchInitialAppData() {
+  if (typeof firebase === 'undefined' || !window.db) {
+    patientsSyncReady = true;
+    usersSyncReady = true;
+    handleAppDataReady();
+    return;
+  }
+  try {
+    const [patientsSnap, usersSnap] = await Promise.all([
+      window.db.collection('patients').get().catch(err => { console.warn('Patients fetch note:', err); return null; }),
+      window.db.collection('users').get().catch(err => { console.warn('Users fetch note:', err); return null; })
+    ]);
+    if (patientsSnap && patientsSnap.docs) {
+      patientsCache = patientsSnap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       migrateSavedNamesToUppercase();
       savePatients(patientsCache);
     }
+    if (usersSnap && usersSnap.docs) {
+      usersCache = usersSnap.docs.map(doc => normalizeUserRecord(doc.data())).filter(Boolean);
+      migrateSavedNamesToUppercase();
+    }
+  } catch (e) {
+    console.warn("Direct fetch error fallback:", e);
+  } finally {
     patientsSyncReady = true;
-    if (typeof renderDashboard === 'function') renderDashboard();
-    if (typeof renderRecords === 'function') renderRecords();
-    if (typeof renderReport === 'function') renderReport();
-    handleAppDataReady();
-    showSyncState('synced', 'Synced & Up to Date');
-  }, err => {
-    console.error("Firestore sync patients error:", err);
-  });
-
-  // Sync Users
-  window.db.collection('users').onSnapshot(snapshot => {
-    usersCache = snapshot.docs.map(doc => normalizeUserRecord(doc.data()));
-    usersCache = usersCache.filter(Boolean);
-    migrateSavedNamesToUppercase();
     usersSyncReady = true;
     if (typeof renderDashboard === 'function') renderDashboard();
-    if (typeof renderUserManagement === 'function') renderUserManagement();
     handleAppDataReady();
-  }, err => {
-    console.error("Firestore sync users error:", err);
-  });
+  }
+}
 
-  // Sync Custom Insurance
-  window.db.collection('settings').doc('custom_insurance').onSnapshot(doc => {
-    if (doc && doc.exists) {
-      const data = doc.data();
-      if (Array.isArray(data.list)) {
-        try { localStorage.setItem(INSURANCE_KEY, JSON.stringify(data.list)); } catch(e){}
-        injectCustomInsuranceOptions();
-        if (typeof renderInsuranceManagement === 'function') renderInsuranceManagement();
-      }
-    }
-  }, err => {
-    console.warn("Firestore sync insurance warning:", err);
-  });
-
-  // Sync Custom Causes
-  window.db.collection('settings').doc('custom_causes').onSnapshot(doc => {
-    if (doc && doc.exists) {
-      const data = doc.data();
-      if (Array.isArray(data.list)) {
-        try { localStorage.setItem(CAUSE_KEY, JSON.stringify(data.list)); } catch(e){}
-        injectCustomCauseOptions();
-        if (typeof renderCauseManagement === 'function') renderCauseManagement();
-      }
-    }
-  }, err => {
-    console.warn("Firestore sync causes warning:", err);
-  });
+// Initial listener registration if already authenticated
+if (typeof firebase !== 'undefined' && isLoggedIn()) {
+  setupFirestoreSync();
 }
 
 function getPatients() {
@@ -452,7 +535,10 @@ function showSignup() {
 }
 
 function resetActiveAppState() {
-  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.page').forEach(p => {
+    p.classList.remove('active');
+    p.style.display = 'none';
+  });
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   document.body.classList.remove('role-admin', 'role-normal');
   ['viewModal', 'editUserOverlay'].forEach(id => {
@@ -589,23 +675,35 @@ function stopInactivityMonitor() {
 }
 
 function showApp() {
-  resetActiveAppState();
   const loginScreen = document.getElementById('loginScreen');
   const appShell = document.getElementById('appShell');
-  if (loginScreen) loginScreen.classList.add('hidden');
-  if (appShell) appShell.classList.remove('hidden');
+  if (loginScreen) {
+    loginScreen.classList.add('hidden');
+    loginScreen.style.display = 'none';
+  }
+  if (appShell) {
+    appShell.classList.remove('hidden');
+    appShell.style.display = 'flex';
+  }
 
   const loginError = document.getElementById('loginError');
   if (loginError) loginError.classList.add('hidden');
 
-  setAppLoading(true, 'Loading your workspace...');
-  armAppLoadingFallback();
   applyRoleUI();
   if (typeof injectCustomInsuranceOptions === 'function') injectCustomInsuranceOptions();
   if (typeof injectCustomCauseOptions === 'function') injectCustomCauseOptions();
   updateClock();
   startInactivityMonitor();
-  showPage(isAdmin() ? 'dashboard' : 'newPatient');
+
+  // Show and activate Dashboard immediately
+  showPage('dashboard');
+
+  // Initiate authenticated database sync & direct fetch
+  setupFirestoreSync();
+  fetchInitialAppData();
+
+  setAppLoading(true, 'Fetching data from database...');
+  armAppLoadingFallback();
 }
 
 //  Session 
@@ -625,7 +723,13 @@ async function doLogin() {
   const err  = document.getElementById('loginError');
   err.classList.add('hidden');
 
-  resetActiveAppState();
+  if (!user || !pass) {
+    err.textContent = 'Please enter both username and password.';
+    err.classList.remove('hidden');
+    return;
+  }
+
+  setAppLoading(true, 'Signing in to your workspace...');
 
   try {
     const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user);
@@ -639,12 +743,14 @@ async function doLogin() {
     if (userDoc.exists) {
       const userData = normalizeUserRecord(userDoc.data());
       if (!isUserApproved(userData)) {
+        setAppLoading(false);
         err.textContent = 'Your account is pending admin approval. Please wait for approval before accessing patient data.';
         err.classList.remove('hidden');
         window.auth.signOut();
         return;
       }
       if (!isUserActive(userData)) {
+        setAppLoading(false);
         err.textContent = 'Account deactivated. Please contact an administrator.';
         err.classList.remove('hidden');
         window.auth.signOut();
@@ -653,19 +759,22 @@ async function doLogin() {
       localStorage.setItem(SESSION_KEY, JSON.stringify({ username: userData.username, name: (userData.name || '').toUpperCase(), role: userData.role }));
       err.classList.add('hidden');
       logAuditEvent('USER_LOGIN', { username: userData.username });
-      setTimeout(() => showApp(), 0);
+      setAppLoading(true, 'Fetching data from database...');
+      showApp();
     } else {
       // Fallback in case document ID is different (e.g. capitalized)
       const querySnap = await window.db.collection('users').where("uid", "==", userCredential.user.uid).get();
       if (!querySnap.empty) {
         const userData = normalizeUserRecord(querySnap.docs[0].data());
         if (!isUserApproved(userData)) {
+          setAppLoading(false);
           err.textContent = 'Your account is pending admin approval. Please wait for approval before accessing patient data.';
           err.classList.remove('hidden');
           window.auth.signOut();
           return;
         }
         if (!isUserActive(userData)) {
+          setAppLoading(false);
           err.textContent = 'Account deactivated. Please contact an administrator.';
           err.classList.remove('hidden');
           window.auth.signOut();
@@ -674,14 +783,17 @@ async function doLogin() {
         localStorage.setItem(SESSION_KEY, JSON.stringify({ username: userData.username, name: (userData.name || '').toUpperCase(), role: userData.role }));
         err.classList.add('hidden');
         logAuditEvent('USER_LOGIN', { username: userData.username });
+        setAppLoading(true, 'Fetching data from database...');
         showApp();
       } else {
+        setAppLoading(false);
         err.textContent = 'Your account is not available yet. Please contact the administrator.';
         err.classList.remove('hidden');
         window.auth.signOut();
       }
     }
   } catch (e) {
+    setAppLoading(false);
     err.textContent = 'Invalid username or password.';
     err.classList.remove('hidden');
     document.getElementById('loginPass').value = '';
@@ -736,8 +848,8 @@ function applyRoleUI() {
   if (roleEl) roleEl.textContent = user.role === 'admin' ? 'Administrator' : 'Staff';
   if (avatarEl) avatarEl.textContent = (user.name || '?').trim().charAt(0).toUpperCase();
 
-  // Hide nav items this role can't see (data-admin-only="1")
-  document.querySelectorAll('.nav-item[data-admin-only]').forEach(el => {
+  // Hide elements this role can't see (data-admin-only="1")
+  document.querySelectorAll('[data-admin-only]').forEach(el => {
     el.classList.toggle('hidden', user.role !== 'admin');
   });
 }
@@ -747,20 +859,27 @@ document.getElementById('loginUser')?.addEventListener('keydown', e => { if (e.k
 
 //  Navigation 
 const PAGE_TITLES = { dashboard:'Dashboard', newPatient:'New Patient', records:'Patient Records', shiftReport:'Shift Report', management:'Management' };
-const ADMIN_ONLY_PAGES = ['dashboard', 'management'];
+const ADMIN_ONLY_PAGES = ['management'];
 
 function showPage(name) {
   if (typeof saveDraftNow === 'function') saveDraftNow();
 
-  // Guard: normal users can't open admin-only pages, even via console/hash tricks
+  // Guard: normal users can't open admin-only pages
   if (ADMIN_ONLY_PAGES.includes(name) && !isAdmin()) {
-    name = 'newPatient';
+    name = 'dashboard';
   }
 
-  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.page').forEach(p => {
+    p.classList.remove('active');
+    p.style.display = 'none';
+  });
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+
   const targetPage = document.getElementById(`page-${name}`);
-  if (targetPage) targetPage.classList.add('active');
+  if (targetPage) {
+    targetPage.classList.add('active');
+    targetPage.style.display = 'block';
+  }
   const navItem = document.querySelector(`.nav-item[data-page="${name}"]`);
   if (navItem) navItem.classList.add('active');
   const pt = document.getElementById('pageTitle');
@@ -799,14 +918,27 @@ const MONTH_NAMES = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct'
 const MONTH_FULL  = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 
 function renderDashboard() {
+  const dbPage = document.getElementById('page-dashboard');
+  if (dbPage && !dbPage.classList.contains('active')) {
+    dbPage.classList.add('active');
+  }
+  if (dbPage) {
+    dbPage.style.display = 'block';
+  }
+
   const patients = getVisiblePatients();
   const today    = isoDate();
-  const todayPts = patients.filter(p => p.dateISO === today);
+  const todayPts = Array.isArray(patients) ? patients.filter(p => p && p.dateISO === today) : [];
 
-  document.getElementById('statToday').textContent  = todayPts.length;
-  document.getElementById('statTotal').textContent  = patients.length;
-  document.getElementById('statDay').textContent    = todayPts.filter(p => p.shift === 'Day').length;
-  document.getElementById('statNight').textContent  = todayPts.filter(p => p.shift === 'Night').length;
+  const statTodayEl = document.getElementById('statToday');
+  const statTotalEl = document.getElementById('statTotal');
+  const statDayEl   = document.getElementById('statDay');
+  const statNightEl = document.getElementById('statNight');
+
+  if (statTodayEl) statTodayEl.textContent = todayPts.length;
+  if (statTotalEl) statTotalEl.textContent = (Array.isArray(patients) ? patients.length : 0);
+  if (statDayEl)   statDayEl.textContent   = todayPts.filter(p => p && p.shift === 'Day').length;
+  if (statNightEl) statNightEl.textContent = todayPts.filter(p => p && p.shift === 'Night').length;
 
   const pendingAccess = getAccessRequests();
   const pendingStatEl = document.getElementById('statPendingApprovals');
@@ -2775,22 +2907,22 @@ function calcAgeFromDob() {
 
 //  Boot 
 (async function init() {
-  // Hide initial loader immediately so the page is responsive
-  const loader = document.getElementById('initialLoader');
-  if (loader) loader.classList.add('hidden');
-
-  setAppLoading(false);
   if (isLoggedIn()) {
+    // Keep loading overlay active and seamless
+    setAppLoading(true, 'Loading your workspace...');
     const sessionValid = await validateCurrentSession();
     if (sessionValid) {
       showApp();
     } else {
+      setAppLoading(false);
       const loginScreen = document.getElementById('loginScreen');
       const appShell = document.getElementById('appShell');
       if (loginScreen) loginScreen.classList.remove('hidden');
       if (appShell) appShell.classList.add('hidden');
     }
   } else {
+    // Not logged in: show login screen immediately, hide loading overlay
+    setAppLoading(false);
     const loginScreen = document.getElementById('loginScreen');
     const appShell = document.getElementById('appShell');
     if (loginScreen) loginScreen.classList.remove('hidden');
