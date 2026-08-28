@@ -599,7 +599,22 @@ async function doSignup() {
   try {
     const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(username);
     const fakeEmail = isEmail ? username.toLowerCase() : `${username.toLowerCase()}@orioncare-pms.internal`;
-    const userCredential = await window.auth.createUserWithEmailAndPassword(fakeEmail, password);
+    let userCredential = null;
+    try {
+      userCredential = await window.auth.createUserWithEmailAndPassword(fakeEmail, password);
+    } catch (authErr) {
+      if (authErr.code === 'auth/email-already-in-use') {
+        // User already exists in Auth (e.g. from an earlier attempt when Firestore rules were locked)
+        try {
+          userCredential = await window.auth.signInWithEmailAndPassword(fakeEmail, password);
+        } catch (signInErr) {
+          throw new Error('An account with this username already exists. If this is your account, please enter your existing password to submit your access request.');
+        }
+      } else {
+        throw authErr;
+      }
+    }
+
     const role = getAllUsers().length === 0 && username.toLowerCase() === 'admin' ? 'admin' : 'normal';
 
     const userData = {
@@ -612,7 +627,7 @@ async function doSignup() {
       approved: role === 'admin' ? true : false
     };
 
-    await window.db.collection('users').doc(username.toLowerCase()).set(userData);
+    await window.db.collection('users').doc(username.toLowerCase()).set(userData, { merge: true });
 
     logAuditEvent('USER_SIGNUP', { username, role, approved: userData.approved });
 
@@ -636,12 +651,10 @@ async function doSignup() {
   } catch (error) {
     console.error('Signup error:', error);
     let msg = error.message || 'Error creating account.';
-    if (error.code === 'auth/email-already-in-use') {
-      msg = 'An account with this username or email already exists.';
-    } else if (error.code === 'auth/weak-password') {
+    if (error.code === 'auth/weak-password') {
       msg = 'Password is too weak. Please choose a stronger password.';
     } else if (error.code === 'permission-denied' || (error.message && error.message.includes('permission'))) {
-      msg = 'Database permission error. Please verify Firestore rules are deployed.';
+      msg = 'Database permission error. Please verify Firestore rules are published in the Firebase Console.';
     }
     err.textContent = msg;
     err.classList.remove('hidden');
@@ -811,10 +824,28 @@ async function doLogin() {
         setAppLoading(true, 'Fetching data from database...');
         showApp();
       } else {
-        setAppLoading(false);
-        err.textContent = 'Your account is not available yet. Please contact the administrator.';
-        err.classList.remove('hidden');
-        window.auth.signOut();
+        // User exists in Firebase Auth, but document in Firestore was missing (e.g., from earlier permission denial)
+        try {
+          const role = user.toLowerCase() === 'admin' ? 'admin' : 'normal';
+          const recoveryData = {
+            uid: userCredential.user.uid,
+            username: user,
+            name: user.toUpperCase(),
+            role: role,
+            active: true,
+            approved: role === 'admin' ? true : false
+          };
+          await window.db.collection('users').doc(user.toLowerCase()).set(recoveryData, { merge: true });
+          setAppLoading(false);
+          err.textContent = 'Your account request was found and submitted for admin review. Please wait for admin approval.';
+          err.classList.remove('hidden');
+          window.auth.signOut();
+        } catch (recoveryErr) {
+          setAppLoading(false);
+          err.textContent = 'Your account is not available yet. Please contact the administrator.';
+          err.classList.remove('hidden');
+          window.auth.signOut();
+        }
       }
     }
   } catch (e) {
