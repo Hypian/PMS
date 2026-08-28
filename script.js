@@ -36,7 +36,7 @@ function isUserActive(user) {
 }
 
 function isUserApproved(user) {
-  return !!user && (user.role === 'admin' || user.approved !== false);
+  return !!user && (user.role === 'admin' || (user.approved !== false && user.approved !== 'false'));
 }
 function escHtml(str) {
   return String(str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -151,7 +151,12 @@ let patientsCache = (function() {
     return raw ? JSON.parse(raw) : [];
   } catch(e) { return []; }
 })();
-let usersCache = [];
+let usersCache = (function() {
+  try {
+    const raw = localStorage.getItem(USERS_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch(e) { return []; }
+})();
 let patientsSyncReady = false;
 let usersSyncReady = false;
 let appLoadingTimeout = null;
@@ -359,6 +364,7 @@ function setupFirestoreSync() {
         usersCache = snapshot.docs.map(doc => normalizeUserRecord(doc.data()));
         usersCache = usersCache.filter(Boolean);
         migrateSavedNamesToUppercase();
+        saveStoredUsers(usersCache);
       }
       usersSyncReady = true;
       if (typeof renderDashboard === 'function') renderDashboard();
@@ -423,6 +429,7 @@ async function fetchInitialAppData() {
     if (usersSnap && usersSnap.docs) {
       usersCache = usersSnap.docs.map(doc => normalizeUserRecord(doc.data())).filter(Boolean);
       migrateSavedNamesToUppercase();
+      saveStoredUsers(usersCache);
     }
   } catch (e) {
     console.warn("Direct fetch error fallback:", e);
@@ -466,7 +473,7 @@ function getAllUsers() {
 }
 
 function getAccessRequests() {
-  return getAllUsers().filter(u => u && u.role !== 'admin' && u.approved === false);
+  return getAllUsers().filter(u => u && u.role !== 'admin' && (u.approved === false || u.approved === 'false'));
 }
 
 async function validateCurrentSession() {
@@ -609,6 +616,15 @@ async function doSignup() {
 
     logAuditEvent('USER_SIGNUP', { username, role, approved: userData.approved });
 
+    // Explicitly sign out unapproved user so auth session is clean
+    if (window.auth && typeof window.auth.signOut === 'function') {
+      try {
+        await window.auth.signOut();
+      } catch (signOutErr) {
+        console.warn('Post-signup signOut warning:', signOutErr);
+      }
+    }
+
     success.textContent = 'Account created successfully. Your access is pending admin review and waiting for approval.';
     success.classList.remove('hidden');
     clearSignupFields();
@@ -616,9 +632,18 @@ async function doSignup() {
       showLogin();
       document.getElementById('loginUser').value = username;
       document.getElementById('loginPass').focus();
-    }, 1000);
+    }, 1200);
   } catch (error) {
-    err.textContent = error.message;
+    console.error('Signup error:', error);
+    let msg = error.message || 'Error creating account.';
+    if (error.code === 'auth/email-already-in-use') {
+      msg = 'An account with this username or email already exists.';
+    } else if (error.code === 'auth/weak-password') {
+      msg = 'Password is too weak. Please choose a stronger password.';
+    } else if (error.code === 'permission-denied' || (error.message && error.message.includes('permission'))) {
+      msg = 'Database permission error. Please verify Firestore rules are deployed.';
+    }
+    err.textContent = msg;
     err.classList.remove('hidden');
   }
 }
@@ -962,7 +987,10 @@ function renderDashboard() {
             <div style="font-weight:700; color:#1f2937;">${escHtml(u.name || u.username)}</div>
             <div style="font-size:12px; color:#6b7280;">${escHtml(u.username)}</div>
           </div>
-          <span style="padding:4px 8px; border-radius:999px; font-size:11px; font-weight:700; background:#fef3c7; color:#92400e;">Pending</span>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span style="padding:4px 8px; border-radius:999px; font-size:11px; font-weight:700; background:#fef3c7; color:#92400e;">Pending</span>
+            <button class="btn btn-primary" style="padding:4px 8px; font-size:12px;" onclick="toggleUserApproval('${escHtml(u.username)}')">Approve</button>
+          </div>
         </div>
       `).join('');
     }
@@ -2996,12 +3024,13 @@ function renderUserManagement() {
 }
 
 async function toggleUserApproval(username) {
-  if (username.toLowerCase() === 'admin') return;
+  if (!username || username.toLowerCase() === 'admin') return;
   const users = getStoredUsers();
-  const u = users.find(x => x.username === username);
+  const u = users.find(x => (x.username || '').toLowerCase() === username.toLowerCase());
   if (!u) return;
 
-  const nextApproved = u.approved === false ? true : false;
+  const isCurrentlyApproved = isUserApproved(u);
+  const nextApproved = !isCurrentlyApproved;
   await window.db.collection('users').doc(username.toLowerCase()).update({
     approved: nextApproved,
     active: nextApproved ? (u.active !== false) : false
@@ -3033,9 +3062,9 @@ async function toggleUserApproval(username) {
 }
 
 async function toggleUserStatus(username) {
-  if (username.toLowerCase() === 'admin') return;
+  if (!username || username.toLowerCase() === 'admin') return;
   const users = getStoredUsers();
-  const u = users.find(x => x.username === username);
+  const u = users.find(x => (x.username || '').toLowerCase() === username.toLowerCase());
   if (u) {
     const newActive = u.active === false ? true : false;
     await window.db.collection('users').doc(username.toLowerCase()).update({ active: newActive });
@@ -3043,14 +3072,14 @@ async function toggleUserStatus(username) {
 }
 
 async function deleteUser(username) {
-  if (username.toLowerCase() === 'admin') return;
+  if (!username || username.toLowerCase() === 'admin') return;
   if (!confirm(`Are you sure you want to permanently delete user '${username}'?`)) return;
   await window.db.collection('users').doc(username.toLowerCase()).delete();
 }
 
 function openEditUserModal(username) {
   const all = getAllUsers();
-  const u = all.find(x => x.username === username);
+  const u = all.find(x => (x.username || '').toLowerCase() === (username || '').toLowerCase());
   if (!u) return;
 
   document.getElementById('editUserUsernameOrig').value = username;

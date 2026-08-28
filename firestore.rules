@@ -6,28 +6,12 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isAdmin() {
-      return isAuthenticated() && (
-        request.auth.token.email == 'admin@orioncare-pms.internal' ||
-        get(/databases/$(database)/documents/users/$(request.auth.token.email.split('@')[0].toLowerCase())).data.role == 'admin'
-      );
-    }
-
-    function isOwnUser(userId) {
-      return isAuthenticated() && (
-        userId == request.auth.uid ||
-        userId == request.auth.token.email ||
-        userId == request.auth.token.email.split('@')[0].toLowerCase()
-      );
-    }
-
     match /patients/{patientId} {
       allow read, write: if isAuthenticated();
     }
 
     match /users/{userId} {
-      allow read: if isAuthenticated();
-      allow create, update, delete: if isAuthenticated() && (isAdmin() || isOwnUser(userId));
+      allow read, write: if isAuthenticated();
     }
 
     match /settings/{settingId} {
@@ -36,8 +20,9 @@ service cloud.firestore {
 
     match /audit_logs/{logId} {
       allow create: if isAuthenticated();
-      allow read: if isAdmin();
+      allow read: if isAuthenticated();
       allow update, delete: if false;
     }
   }
 }
+
