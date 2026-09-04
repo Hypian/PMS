@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Minor Surgery Ward — Patient Management</title>
-  <link rel="stylesheet" href="style.css?v=2.5" />
+  <link rel="stylesheet" href="style.css?v=2.6" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
 </head>
 <body>
@@ -1061,8 +1061,14 @@
       var app = document.getElementById('appShell');
       var hasSession = false;
       try { hasSession = !!localStorage.getItem('msw_session'); } catch(e){}
-      if (login && !hasSession) login.classList.remove('hidden');
-      if (app && hasSession) app.classList.remove('hidden');
+      if (login && !hasSession) {
+        login.classList.remove('hidden');
+        login.style.display = 'flex';
+      }
+      if (app && hasSession) {
+        app.classList.remove('hidden');
+        app.style.display = 'flex';
+      }
       var db = document.getElementById('page-dashboard');
       if (db && hasSession) { db.classList.add('active'); db.style.display = 'block'; }
     };
@@ -1071,8 +1077,8 @@
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
-  <script src="firebase_config.js?v=2.5"></script>
-  <script src="script.js?v=2.5"></script>
+  <script src="firebase_config.js?v=2.6"></script>
+  <script src="script.js?v=2.6"></script>
 
   <!-- User Edit Modal -->
   <div class="val-overlay hidden" id="editUserOverlay" onclick="closeEditUserModal()">

@@ -45,6 +45,8 @@ body {
 
 /* ═══════ UTILITIES ═══════ */
 .hidden { display: none !important; }
+.login-screen:not(.hidden) { display: flex !important; }
+.app-shell:not(.hidden) { display: flex !important; }
 
 /* ── Uppercase Inputs ── */
 #fullName,

@@ -187,6 +187,7 @@ function armAppLoadingFallback() {
 }
 
 function handleAppDataReady() {
+  if (!isLoggedIn()) return;
   if (patientsSyncReady && usersSyncReady) {
     if (appLoadingTimeout) {
       clearTimeout(appLoadingTimeout);
@@ -323,13 +324,17 @@ let _unsubUsers = null;
 let _unsubInsurance = null;
 let _unsubCauses = null;
 
-function setupFirestoreSync() {
-  if (typeof firebase === 'undefined' || !window.db) return;
-
+function stopFirestoreSync() {
   if (typeof _unsubPatients === 'function') { try { _unsubPatients(); } catch(e){} _unsubPatients = null; }
   if (typeof _unsubUsers === 'function') { try { _unsubUsers(); } catch(e){} _unsubUsers = null; }
   if (typeof _unsubInsurance === 'function') { try { _unsubInsurance(); } catch(e){} _unsubInsurance = null; }
   if (typeof _unsubCauses === 'function') { try { _unsubCauses(); } catch(e){} _unsubCauses = null; }
+}
+
+function setupFirestoreSync() {
+  if (typeof firebase === 'undefined' || !window.db) return;
+
+  stopFirestoreSync();
 
   showSyncState('syncing', 'Syncing from DB...');
 
@@ -436,8 +441,10 @@ async function fetchInitialAppData() {
   } finally {
     patientsSyncReady = true;
     usersSyncReady = true;
-    if (typeof renderDashboard === 'function') renderDashboard();
-    handleAppDataReady();
+    if (isLoggedIn()) {
+      if (typeof renderDashboard === 'function') renderDashboard();
+      handleAppDataReady();
+    }
   }
 }
 
@@ -511,10 +518,22 @@ function showLogin() {
   const loginCard = document.getElementById('loginCard');
   const appShell = document.getElementById('appShell');
   const loginScreen = document.getElementById('loginScreen');
-  if (signupCard) signupCard.classList.add('hidden');
-  if (loginCard) loginCard.classList.remove('hidden');
-  if (appShell) appShell.classList.add('hidden');
-  if (loginScreen) loginScreen.classList.remove('hidden');
+  if (signupCard) {
+    signupCard.classList.add('hidden');
+    signupCard.style.display = 'none';
+  }
+  if (loginCard) {
+    loginCard.classList.remove('hidden');
+    loginCard.style.display = '';
+  }
+  if (appShell) {
+    appShell.classList.add('hidden');
+    appShell.style.display = 'none';
+  }
+  if (loginScreen) {
+    loginScreen.classList.remove('hidden');
+    loginScreen.style.display = 'flex';
+  }
   const signupError = document.getElementById('signupError');
   const signupSuccess = document.getElementById('signupSuccess');
   const loginError = document.getElementById('loginError');
@@ -528,10 +547,22 @@ function showSignup() {
   const signupCard = document.getElementById('signupCard');
   const appShell = document.getElementById('appShell');
   const loginScreen = document.getElementById('loginScreen');
-  if (loginCard) loginCard.classList.add('hidden');
-  if (signupCard) signupCard.classList.remove('hidden');
-  if (appShell) appShell.classList.add('hidden');
-  if (loginScreen) loginScreen.classList.remove('hidden');
+  if (loginCard) {
+    loginCard.classList.add('hidden');
+    loginCard.style.display = 'none';
+  }
+  if (signupCard) {
+    signupCard.classList.remove('hidden');
+    signupCard.style.display = '';
+  }
+  if (appShell) {
+    appShell.classList.add('hidden');
+    appShell.style.display = 'none';
+  }
+  if (loginScreen) {
+    loginScreen.classList.remove('hidden');
+    loginScreen.style.display = 'flex';
+  }
   const loginError = document.getElementById('loginError');
   const signupError = document.getElementById('signupError');
   const signupSuccess = document.getElementById('signupSuccess');
@@ -857,6 +888,7 @@ async function doLogin() {
 }
 function doLogout(reason) {
   stopInactivityMonitor();
+  stopFirestoreSync();
   logAuditEvent('USER_LOGOUT', { reason: reason || 'manual' });
   if (window.auth && typeof window.auth.signOut === 'function') {
     window.auth.signOut().catch(() => {});
@@ -874,17 +906,39 @@ function doLogout(reason) {
 
   const appShell = document.getElementById('appShell');
   const loginScreen = document.getElementById('loginScreen');
-  if (appShell) appShell.classList.add('hidden');
-  if (loginScreen) loginScreen.classList.remove('hidden');
+  const signupCard = document.getElementById('signupCard');
+  const loginCard = document.getElementById('loginCard');
+
+  if (appShell) {
+    appShell.classList.add('hidden');
+    appShell.style.display = 'none';
+  }
+  if (signupCard) {
+    signupCard.classList.add('hidden');
+    signupCard.style.display = 'none';
+  }
+  if (loginCard) {
+    loginCard.classList.remove('hidden');
+    loginCard.style.display = '';
+  }
+  if (loginScreen) {
+    loginScreen.classList.remove('hidden');
+    loginScreen.style.display = 'flex';
+  }
+
   const loginUser = document.getElementById('loginUser');
   const loginPass = document.getElementById('loginPass');
   if (loginUser) loginUser.value = '';
   if (loginPass) loginPass.value = '';
-  if (reason === 'inactivity') {
-    const err = document.getElementById('loginError');
-    if (err) {
-      err.textContent = 'Session timed out after 2 hours of inactivity. Please sign in again.';
-      err.classList.remove('hidden');
+
+  const loginError = document.getElementById('loginError');
+  if (loginError) {
+    if (reason === 'inactivity') {
+      loginError.textContent = 'Session timed out after 2 hours of inactivity. Please sign in again.';
+      loginError.classList.remove('hidden');
+    } else {
+      loginError.classList.add('hidden');
+      loginError.textContent = '';
     }
   }
 }
@@ -974,6 +1028,7 @@ const MONTH_NAMES = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct'
 const MONTH_FULL  = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 
 function renderDashboard() {
+  if (!isLoggedIn()) return;
   const dbPage = document.getElementById('page-dashboard');
   if (dbPage && !dbPage.classList.contains('active')) {
     dbPage.classList.add('active');
@@ -2976,16 +3031,28 @@ function calcAgeFromDob() {
       setAppLoading(false);
       const loginScreen = document.getElementById('loginScreen');
       const appShell = document.getElementById('appShell');
-      if (loginScreen) loginScreen.classList.remove('hidden');
-      if (appShell) appShell.classList.add('hidden');
+      if (loginScreen) {
+        loginScreen.classList.remove('hidden');
+        loginScreen.style.display = 'flex';
+      }
+      if (appShell) {
+        appShell.classList.add('hidden');
+        appShell.style.display = 'none';
+      }
     }
   } else {
     // Not logged in: show login screen immediately, hide loading overlay
     setAppLoading(false);
     const loginScreen = document.getElementById('loginScreen');
     const appShell = document.getElementById('appShell');
-    if (loginScreen) loginScreen.classList.remove('hidden');
-    if (appShell) appShell.classList.add('hidden');
+    if (loginScreen) {
+      loginScreen.classList.remove('hidden');
+      loginScreen.style.display = 'flex';
+    }
+    if (appShell) {
+      appShell.classList.add('hidden');
+      appShell.style.display = 'none';
+    }
   }
   updateClock();
 
