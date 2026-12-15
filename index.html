@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Minor Surgery Ward — Patient Management</title>
-  <link rel="stylesheet" href="style.css?v=2.6" />
+  <link rel="stylesheet" href="style.css?v=2.7" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
 </head>
 <body>
@@ -798,6 +798,14 @@
                     <option value="Other">Other</option>
                   </select>
                 </div>
+                <div class="form-group">
+                  <label>Age Group</label>
+                  <select id="filterAge" onchange="renderRecords()">
+                    <option value="">All Ages</option>
+                    <option value="under5">Under 5 years</option>
+                    <option value="above5">Above 5 years</option>
+                  </select>
+                </div>
               </div>
             </div>
 
@@ -812,14 +820,6 @@
                   <option value="">All</option>
                   <option value="Male">Male</option>
                   <option value="Female">Female</option>
-                </select>
-              </div>
-              <div class="form-group">
-                <label>Age Group</label>
-                <select id="filterAge" onchange="renderRecords()">
-                  <option value="">All Ages</option>
-                  <option value="under5">Under 5 years</option>
-                  <option value="above5">Above 5 years</option>
                 </select>
               </div>
               <div class="form-group">
@@ -1086,7 +1086,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
   <script src="firebase_config.js?v=2.6"></script>
-  <script src="script.js?v=2.6"></script>
+  <script src="script.js?v=2.7"></script>
 
   <!-- User Edit Modal -->
   <div class="val-overlay hidden" id="editUserOverlay" onclick="closeEditUserModal()">
