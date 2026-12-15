@@ -1155,8 +1155,10 @@ function openCalMonth(key) {
   for (const k in calActiveChips) calActiveChips[k] = new Set();
   const insEl   = document.getElementById('calFilterInsurance');
   const causeEl = document.getElementById('calFilterCause');
+  const ageEl   = document.getElementById('calFilterAge');
   if (insEl)   insEl.value   = '';
   if (causeEl) causeEl.value = '';
+  if (ageEl)   ageEl.value   = '';
   document.getElementById('calFilterResults')?.classList.add('hidden');
   document.getElementById('calFilterClear')?.classList.add('hidden');
 
@@ -1226,8 +1228,19 @@ function applyCalFilters() {
   // Select filters
   const ins   = document.getElementById('calFilterInsurance')?.value;
   const cause = document.getElementById('calFilterCause')?.value;
+  const age   = document.getElementById('calFilterAge')?.value;
   if (ins)   pts = pts.filter(p => p.insuranceType === ins);
   if (cause) pts = pts.filter(p => p.woundCause    === cause);
+  if (age) {
+    pts = pts.filter(p => {
+      const patientAge = Number(p.age);
+      if (p.age === null || p.age === undefined ||
+          String(p.age).trim() === '' || !Number.isFinite(patientAge)) return false;
+      if (age === 'under5') return patientAge < 5;
+      if (age === 'above5') return patientAge > 5;
+      return true;
+    });
+  }
 
   // Update title
   const [yr, mm] = calCurrentKey.split('-');
@@ -1238,7 +1251,7 @@ function applyCalFilters() {
     `${baseTitle} — ${pts.length} patient${pts.length !== 1 ? 's' : ''}`;
 
   // Show/hide results count bar
-  const hasFilters = dayVal || Object.values(calActiveChips).some(s => s.size > 0) || ins || cause;
+  const hasFilters = dayVal || Object.values(calActiveChips).some(s => s.size > 0) || ins || cause || age;
   const resultsEl  = document.getElementById('calFilterResults');
   const clearAllEl = document.getElementById('calFilterClear');
   if (resultsEl) {
@@ -1273,8 +1286,19 @@ function getCalReportData() {
   }
   const ins   = document.getElementById('calFilterInsurance')?.value;
   const cause = document.getElementById('calFilterCause')?.value;
+  const age   = document.getElementById('calFilterAge')?.value;
   if (ins)   pts = pts.filter(p => p.insuranceType === ins);
   if (cause) pts = pts.filter(p => p.woundCause === cause);
+  if (age) {
+    pts = pts.filter(p => {
+      const patientAge = Number(p.age);
+      if (p.age === null || p.age === undefined ||
+          String(p.age).trim() === '' || !Number.isFinite(patientAge)) return false;
+      if (age === 'under5') return patientAge < 5;
+      if (age === 'above5') return patientAge > 5;
+      return true;
+    });
+  }
 
   // Filter description
   const filterParts = [];
@@ -1290,6 +1314,9 @@ function getCalReportData() {
   }
   if (ins)   filterParts.push('Insurance: ' + ins);
   if (cause) filterParts.push('Cause: ' + cause);
+  if (age) {
+    filterParts.push(age === 'under5' ? 'Age: Under 5 years' : 'Age: Above 5 years');
+  }
 
   const [yr, mm] = calCurrentKey.split('-');
   const monthLabel = `${MONTH_FULL[parseInt(mm)-1]} ${yr}`;
@@ -1691,9 +1718,11 @@ function clearAllCalFilters() {
   // Reset selects
   const ins = document.getElementById('calFilterInsurance');
   const cause = document.getElementById('calFilterCause');
+  const age = document.getElementById('calFilterAge');
   const day = document.getElementById('calDayFilter');
   if (ins)   ins.value   = '';
   if (cause) cause.value = '';
+  if (age)   age.value   = '';
   if (day)   day.value   = '';
   applyCalFilters();
 }
