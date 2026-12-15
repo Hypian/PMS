@@ -1236,7 +1236,7 @@ function applyCalFilters() {
       const patientAge = Number(p.age);
       if (p.age === null || p.age === undefined ||
           String(p.age).trim() === '' || !Number.isFinite(patientAge)) return false;
-      if (age === 'under5') return patientAge < 5;
+      if (age === 'under5') return patientAge <= 5;
       if (age === 'above5') return patientAge > 5;
       return true;
     });
@@ -1294,7 +1294,7 @@ function getCalReportData() {
       const patientAge = Number(p.age);
       if (p.age === null || p.age === undefined ||
           String(p.age).trim() === '' || !Number.isFinite(patientAge)) return false;
-      if (age === 'under5') return patientAge < 5;
+      if (age === 'under5') return patientAge <= 5;
       if (age === 'above5') return patientAge > 5;
       return true;
     });
@@ -1315,7 +1315,7 @@ function getCalReportData() {
   if (ins)   filterParts.push('Insurance: ' + ins);
   if (cause) filterParts.push('Cause: ' + cause);
   if (age) {
-    filterParts.push(age === 'under5' ? 'Age: Under 5 years' : 'Age: Above 5 years');
+    filterParts.push(age === 'under5' ? 'Age: 5 years and under' : 'Age: Above 5 years');
   }
 
   const [yr, mm] = calCurrentKey.split('-');
