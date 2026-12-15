@@ -2187,7 +2187,7 @@ function getVal(id) {
 
 // All filter field IDs
 const FILTER_IDS = ['filterMonth','filterYear','filterInsurance','filterSex',
-                    'filterWound','filterShift','filterGP','filterDateExact'];
+                    'filterAge','filterWound','filterShift','filterGP','filterDateExact'];
 
 function hasActiveFilters() {
   return FILTER_IDS.some(id => getVal(id) !== '');
@@ -2215,6 +2215,7 @@ function buildChips() {
   const year      = getVal('filterYear');
   const ins       = getVal('filterInsurance');
   const sex       = getVal('filterSex');
+  const age       = getVal('filterAge');
   const wound     = getVal('filterWound');
   const shift     = getVal('filterShift');
   const gp        = getVal('filterGP');
@@ -2229,6 +2230,10 @@ function buildChips() {
   }
   if (ins)       chips.push({ label: `Insurance: ${ins}`, ids: ['filterInsurance'] });
   if (sex)       chips.push({ label: `Sex: ${sex}`, ids: ['filterSex'] });
+  if (age)       chips.push({
+    label: age === 'under5' ? 'Age: Under 5 years' : 'Age: Above 5 years',
+    ids: ['filterAge']
+  });
   if (wound)     chips.push({ label: `Wound: ${wound}`, ids: ['filterWound'] });
   if (shift)     chips.push({ label: `Shift: ${shift}`, ids: ['filterShift'] });
   if (gp)        chips.push({ label: `GP: ${gp}`, ids: ['filterGP'] });
@@ -2297,6 +2302,7 @@ function renderRecords() {
   const year      = getVal('filterYear');
   const ins       = getVal('filterInsurance');
   const sex       = getVal('filterSex');
+  const age       = getVal('filterAge');
   const wound     = getVal('filterWound');
   const shift     = getVal('filterShift');
   const gp        = getVal('filterGP');
@@ -2329,6 +2335,15 @@ function renderRecords() {
 
     // Sex
     if (sex && p.sex !== sex) return false;
+
+    // Age group
+    if (age) {
+      const patientAge = Number(p.age);
+      if (p.age === null || p.age === undefined ||
+          String(p.age).trim() === '' || !Number.isFinite(patientAge)) return false;
+      if (age === 'under5' && patientAge >= 5) return false;
+      if (age === 'above5' && patientAge <= 5) return false;
+    }
 
     // Wound
     if (wound && p.woundStatus !== wound) return false;
